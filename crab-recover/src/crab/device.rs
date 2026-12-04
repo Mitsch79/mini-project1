@@ -1,4 +1,4 @@
-use std::fmt::{self, Error};
+use std::fmt;
 
 pub enum DeviceStatus {
     Available,
@@ -19,10 +19,10 @@ impl fmt::Display for DeviceStatus {
 }
 
 pub struct Common {
-    name: Option<String>,
-    manufacturer: Option<String>,
-    serial_number: Option<String>,
-    status: DeviceStatus,
+    pub name: Option<String>,
+    pub manufacturer: Option<String>,
+    pub serial_number: Option<String>,
+    pub status: DeviceStatus,
 }
 
 impl fmt::Display for Common {
@@ -39,13 +39,14 @@ impl fmt::Display for Common {
 }
 
 pub struct Drone {
-    model: Option<String>,
-    battery_capacity_mah: Option<u32>,
-    flight_hours: Option<f64>,
+    pub model: Option<String>,
+    pub battery_capacity_mah: Option<u32>,
+    pub flight_hours: Option<f64>,
 }
 
 impl fmt::Display for Drone {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // println!("Drone");
         write!(
             f,
             "{}\t{}\t{}",
@@ -76,14 +77,25 @@ impl fmt::Display for DriveType {
     }
 }
 
+impl From<&str> for DriveType {
+    fn from(s: &str) -> Self {
+        match s {
+            "wheels" => Self::Wheels,
+            "tracks" => Self::Tracks,
+            _ => Self::None,
+        }
+    }
+}
+
 pub struct Rover {
-    drive_type: DriveType,
-    mileage_km: Option<f64>,
-    operating_hours: Option<f64>,
+    pub drive_type: DriveType,
+    pub mileage_km: Option<f64>,
+    pub operating_hours: Option<f64>,
 }
 
 impl fmt::Display for Rover {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // println!("Rover");
         write!(
             f,
             "{}\t{}\t{}",
@@ -115,9 +127,9 @@ impl fmt::Display for DeviceType {
 }
 
 pub struct DeviceEntry {
-    id: Option<String>,
-    common: Common,
-    device: DeviceType,
+    pub id: Option<String>,
+    pub common: Common,
+    pub device: DeviceType,
 }
 
 impl DeviceEntry {
@@ -148,6 +160,7 @@ impl fmt::Display for DeviceEntry {
             self.device,
             self.common
         );
+        // println!("device {}", device);
         match &self.device {
             DeviceType::Drone(drone) => {
                 write!(f, "{}\t{}\t\t\t", device, drone)
@@ -155,7 +168,10 @@ impl fmt::Display for DeviceEntry {
             DeviceType::Rover(rover) => {
                 write!(f, "{}\t\t\t\t{}", device, rover)
             }
-            DeviceType::None => Err(fmt::Error),
+            DeviceType::None => {
+                // println!("Error");
+                Err(fmt::Error)
+            }
         }
     }
 }
