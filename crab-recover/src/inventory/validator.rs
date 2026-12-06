@@ -40,7 +40,7 @@ fn check(record: &Record) -> Result<DeviceEntry, Failure> {
         ));
     }
 
-    let c = Fields::new(common, &["name", "manufacturer", "serial_number", "status"])?;
+    let c = SectionChecker::new(common, &["name", "manufacturer", "serial_number", "status"])?;
     let status = match c
         .text("status", &["available", "maintenance", "retired"])?
         .as_str()
@@ -52,7 +52,7 @@ fn check(record: &Record) -> Result<DeviceEntry, Failure> {
 
     let device = match kind.name.as_str() {
         "DRONE" => {
-            let d = Fields::new(kind, &["model", "battery_capacity_mah", "flight_hours"])?;
+            let d = SectionChecker::new(kind, &["model", "battery_capacity_mah", "flight_hours"])?;
             DeviceType::Drone(Drone {
                 model: Some(d.text("model", &[])?),
                 battery_capacity_mah: Some(d.capacity("battery_capacity_mah")?),
@@ -60,7 +60,7 @@ fn check(record: &Record) -> Result<DeviceEntry, Failure> {
             })
         }
         "ROVER" => {
-            let r = Fields::new(kind, &["drive_type", "mileage_km", "operating_hours"])?;
+            let r = SectionChecker::new(kind, &["drive_type", "mileage_km", "operating_hours"])?;
             DeviceType::Rover(Rover {
                 drive_type: DriveType::from(r.text("drive_type", &["wheels", "tracks"])?.as_str()),
                 mileage_km: Some(r.measurement("mileage_km")?),
@@ -82,12 +82,12 @@ fn check(record: &Record) -> Result<DeviceEntry, Failure> {
     })
 }
 
-struct Fields<'a> {
+struct SectionChecker<'a> {
     section: &'a Section,
     map: HashMap<&'a str, &'a Field>,
 }
 
-impl<'a> Fields<'a> {
+impl<'a> SectionChecker<'a> {
     fn new(section: &'a Section, allowed: &[&str]) -> Result<Self, Failure> {
         let mut map = HashMap::new();
         for field in &section.fields {
@@ -101,7 +101,7 @@ impl<'a> Fields<'a> {
                 return Err((field.line, format!("field {} is repeated", field.name)));
             }
         }
-        Ok(Fields { section, map })
+        Ok(SectionChecker { section, map })
     }
 
     fn get(&self, name: &str) -> Result<&'a Field, Failure> {
