@@ -275,4 +275,62 @@ mod tests {
         assert!(rejected(record(vec![drone(), common()])).contains("expected COMMON"));
         assert!(rejected(record(vec![common(), section("EXTRA", 7, vec![])])).contains("EXTRA"));
     }
+
+    #[test]
+    fn rejects_unknown_repeated_and_missing_fields() {
+        let mut c = common();
+        c.fields.push(Field {
+            name: "model".into(),
+            value: s("X"),
+            line: 6,
+        });
+        assert_eq!(
+            rejected(record(vec![c, drone()])),
+            "export/a.crab:6: rejected device \"dr-001\": field model is not allowed in COMMON"
+        );
+
+        let mut c = common();
+        c.fields.push(Field {
+            name: "name".into(),
+            value: s("Other"),
+            line: 6,
+        });
+        assert!(rejected(record(vec![c, drone()])).contains("name is repeated"));
+
+        let mut c = common();
+        c.fields.retain(|f| f.name != "status");
+        assert!(rejected(record(vec![c, drone()])).contains("status is missing"));
+    }
+
+    #[test]
+    fn checks_strings_and_choices() {
+        let mut c = common();
+        c.fields[0].value = s("   ");
+        assert!(rejected(record(vec![c, drone()])).contains("name is blank"));
+
+        let mut c = common();
+        c.fields[3].value = s("Available");
+        assert!(rejected(record(vec![c, drone()])).contains("status is \"Available\""));
+
+        let mut c = common();
+        c.fields[1].value = int("42");
+        assert!(rejected(record(vec![c, drone()])).contains("must be a quoted string"));
+    }
+
+    #[test]
+    fn checks_numbers() {
+        let bad = |battery: Value, hours: Value| {
+            rejected(record(vec![common(), drone_with(battery, hours)]))
+        };
+        assert!(bad(dec("6000.0"), dec("1")).contains("must be an integer"));
+        assert!(bad(int("0"), dec("1")).contains("expected 1 to"));
+        assert!(bad(int("4294967296"), dec("1")).contains("expected 1 to"));
+        assert!(bad(int("1"), int("-1")).contains(">= 0"));
+        assert!(bad(int("1"), int(&"9".repeat(400))).contains(">= 0"));
+        assert!(bad(int("1"), s("42")).contains("must be a number"));
+
+        let max = record(vec![common(), drone_with(int("4294967295"), int("-0"))]);
+        let entry = validate(&max).ok().unwrap();
+        assert!(entry.to_string().ends_with("\t4294967295\t0\t\t\t"));
+    }
 }
