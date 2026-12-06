@@ -154,3 +154,125 @@ impl<'a> SectionChecker<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(v: &str) -> Value {
+        Value::Str(v.into())
+    }
+
+    fn int(v: &str) -> Value {
+        Value::Int(v.into())
+    }
+
+    fn dec(v: &str) -> Value {
+        Value::Decimal(v.into())
+    }
+
+    fn section(name: &str, line: usize, fields: Vec<(&str, Value)>) -> Section {
+        Section {
+            name: name.into(),
+            line,
+            fields: fields
+                .into_iter()
+                .enumerate()
+                .map(|(i, (n, v))| Field {
+                    name: n.into(),
+                    value: v,
+                    line: line + 1 + i,
+                })
+                .collect(),
+        }
+    }
+
+    fn common() -> Section {
+        section(
+            "COMMON",
+            2,
+            vec![
+                ("name", s(" Northwind ")),
+                ("manufacturer", s("FERROS Demo")),
+                ("serial_number", s("D-1001")),
+                ("status", s("available")),
+            ],
+        )
+    }
+
+    fn drone_with(battery: Value, hours: Value) -> Section {
+        section(
+            "DRONE",
+            7,
+            vec![
+                ("model", s("Surveyor")),
+                ("battery_capacity_mah", battery),
+                ("flight_hours", hours),
+            ],
+        )
+    }
+
+    fn drone() -> Section {
+        drone_with(int("6000"), dec("42.5"))
+    }
+
+    fn rover() -> Section {
+        section(
+            "ROVER",
+            7,
+            vec![
+                ("drive_type", s("tracks")),
+                ("mileage_km", int("128")),
+                ("operating_hours", int("64")),
+            ],
+        )
+    }
+
+    fn record(sections: Vec<Section>) -> Record {
+        Record {
+            kind: "DEVICE".into(),
+            id: "dr-001".into(),
+            path: "export/a.crab".into(),
+            line: 1,
+            sections,
+        }
+    }
+
+    fn rejected(record: Record) -> String {
+        validate(&record).err().expect("record should be rejected")
+    }
+
+    #[test]
+    fn builds_drone_entry() {
+        let entry = validate(&record(vec![common(), drone()])).ok().unwrap();
+        assert_eq!(
+            entry.to_string(),
+            "dr-001\tdrone\t Northwind \tFERROS Demo\tD-1001\tavailable\tSurveyor\t6000\t42.5\t\t\t"
+        );
+    }
+
+    #[test]
+    fn builds_rover_entry() {
+        let entry = validate(&record(vec![common(), rover()])).ok().unwrap();
+        assert_eq!(
+            entry.to_string(),
+            "dr-001\trover\t Northwind \tFERROS Demo\tD-1001\tavailable\t\t\t\ttracks\t128\t64"
+        );
+    }
+
+    #[test]
+    fn rejects_bad_record_or_layout() {
+        let mut r = record(vec![common(), drone()]);
+        r.kind = "ENTRY".into();
+        assert!(rejected(r).contains("not DEVICE"));
+
+        let mut r = record(vec![common(), drone()]);
+        r.id = "  ".into();
+        assert!(rejected(r).contains("ID is blank"));
+
+        assert!(rejected(record(vec![common()])).contains("exactly one"));
+        assert!(rejected(record(vec![common(), drone(), rover()])).contains("exactly one"));
+        assert!(rejected(record(vec![drone(), common()])).contains("expected COMMON"));
+        assert!(rejected(record(vec![common(), section("EXTRA", 7, vec![])])).contains("EXTRA"));
+    }
+}
