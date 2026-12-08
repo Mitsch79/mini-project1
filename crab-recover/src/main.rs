@@ -1,5 +1,4 @@
-use crab::parser::Parser;
-use crab::reader::{collect_crab_files, parse_arguments, ParseArgumentError};
+use crab::reader::{ParseArgumentError, collect_crab_files, parse_arguments};
 
 mod crab {
     pub mod parser;
@@ -44,5 +43,4 @@ fn main() {
     for error in &result.errors {
         eprintln!("Error: {}", error);
     }
-    Parser::good_case();
 }

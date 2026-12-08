@@ -11,13 +11,13 @@
 // Schnittstellendefinition:
 //
 
-use std::{fs, io};
 use std::env::args_os;
 use std::ffi::OsStr;
 use std::fmt::{Display, Formatter};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Error, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 #[derive(Default)]
 pub struct ReaderResult {
