@@ -7,12 +7,14 @@
 - `src/main.rs` - command-line entry point; currently demonstrates the reader parser example.
 - `src/crab/reader.rs` - implements argument handling, recursive file discovery, and
   line-by-line file reading.
-- `src/crab/parser.rs` - converts parsed key-value pairs into device values.
+- `src/crab/parser.rs` - converts file input into a parsed result
+- `src/crab/syntax.rs` - structures to represent parsed crab files
 - `src/crab/parser/fsm.rs` - tracks file and device parsing states.
-- `src/crab/device.rs` - device data types and tab-separated `Display`
+- `src/crab/parser/line.rs` - tracks file and device parsing states.
+- `src/crab/inventory/device.rs` - device data types and tab-separated `Display`
   formatting.
-- `src/crab/validator.rs` - placeholder; validation is not implemented.
-- `src/crab/deduplicator.rs` - placeholder; deduplication is not implemented.
+- `src/crab/inventory/validator.rs` - validates and creates device objects
+- `src/crab/inventory/deduplicator.rs` - finds duplicate devices and removes them from the collection
 - `src/tsv/writer.rs` - placeholder; a TSV writer is not implemented.
 
 ## Current implementation
