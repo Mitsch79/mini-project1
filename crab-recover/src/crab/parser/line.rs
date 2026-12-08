@@ -141,7 +141,7 @@ mod tests {
             other => panic!("expected a field, got {other:?}"),
         };
         assert_eq!(
-            value(r#"title = "The ""Blue"" Editon""#),
+            value(r#"title = "The ""Blue"" Edition""#),
             Value::Str(r#"The "Blue" Edition"#.into())
         );
         assert_eq!(
