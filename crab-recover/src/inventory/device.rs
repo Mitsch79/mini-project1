@@ -178,7 +178,7 @@ mod tests {
         };
         assert_eq!(
             x.to_string(),
-            "1\trover\ttest\ttest\t123\tretired\t\t\t\ttracks\t12.3\t12.3"
+            "1\tRover\ttest\ttest\t123\tretired\t\t\t\ttracks\t12.3\t12.3"
         );
     }
 
@@ -200,7 +200,7 @@ mod tests {
         };
         assert_eq!(
             x.to_string(),
-            "1\tdrone\ttest\ttest\t123\tretired\ttest\t123\t12.3\t\t\t"
+            "1\tDrone\ttest\ttest\t123\tretired\ttest\t123\t12.3\t\t\t"
         );
     }
 }

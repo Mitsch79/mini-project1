@@ -112,8 +112,8 @@ END EXPORT
         assert_eq!(
             rows,
             [
-                "dr-001\tdrone\t Northwind \tFERROS Demo\tD-1001\tavailable\tSurveyor\t6000\t42.5\t\t\t",
-                "rv-001\trover\tPebble\tFERROS Demo\tG-2001\tmaintenance\t\t\t\ttracks\t128\t64",
+                "dr-001\tDrone\t Northwind \tFERROS Demo\tD-1001\tavailable\tSurveyor\t6000\t42.5\t\t\t",
+                "rv-001\tRover\tPebble\tFERROS Demo\tG-2001\tmaintenance\t\t\t\ttracks\t128\t64",
             ]
         );
     }

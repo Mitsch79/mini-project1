@@ -249,7 +249,7 @@ mod tests {
         let entry = validate(&record(vec![common(), drone()])).ok().unwrap();
         assert_eq!(
             entry.to_string(),
-            "dr-001\tdrone\t Northwind \tFERROS Demo\tD-1001\tavailable\tSurveyor\t6000\t42.5\t\t\t"
+            "dr-001\tDrone\t Northwind \tFERROS Demo\tD-1001\tavailable\tSurveyor\t6000\t42.5\t\t\t"
         );
     }
 
@@ -258,7 +258,7 @@ mod tests {
         let entry = validate(&record(vec![common(), rover()])).ok().unwrap();
         assert_eq!(
             entry.to_string(),
-            "dr-001\trover\t Northwind \tFERROS Demo\tD-1001\tavailable\t\t\t\ttracks\t128\t64"
+            "dr-001\tRover\t Northwind \tFERROS Demo\tD-1001\tavailable\t\t\t\ttracks\t128\t64"
         );
     }
 
