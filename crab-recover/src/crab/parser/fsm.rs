@@ -81,10 +81,54 @@ impl StateMachine {
         line_no: usize,
         line: Result<Line, String>,
     ) -> Step {
-       todo!()
+        let line = match line {
+            Ok(line) => line,
+            Err(message) => return reject(&record, &message),
+        };
+
+        match line {
+            Line::Blank | Line::Comment => {}
+            Line::Section(name) => record.sections.push(Section {
+                name,
+                line: line_no,
+                fields: vec![],
+            }),
+            Line::Field { name, value } => {
+                let Some(section) = record.sections.last_mut() else {
+                    return reject(&record, &format!("field {name} is outside a section"));
+                };
+                section.fields.push(Field {
+                    name,
+                    value,
+                    line: line_no,
+                });
+            }
+            Line::End { kind } if kind == record.kind => {
+                self.records.push(record);
+                return (State::File, Ok(()));
+            }
+            Line::End { kind } => {
+                let message = format!("expected END {}, found END {kind}", record.kind);
+                return reject(&record, &message);
+            }
+            Line::Begin { kind, id } => {
+                // A new record start abandons the currentg one
+                let (_, outcome) = reject(&record, "record is not closed");
+                return (self.start(line_no, kind, id), outcome);
+            }
+            Line::EndExport => {
+                let (_, outcome) = reject(&record, "record is not closed");
+                return (State::End, outcome);
+            }
+            Line::Header => return reject(&record, "unexpected CRAB header"),
+        }
+        (State::InRecord(record), Ok(()))
     }
 }
 
 fn reject(record: &Record, message: &str) -> Step {
-    todo!()
+    (
+        State::Skipping,
+        Err(format!("rejected record {:?}: {message}", record.id)),
+    )
 }
