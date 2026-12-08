@@ -116,8 +116,8 @@ pub enum DeviceType {
 impl fmt::Display for DeviceType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DeviceType::Rover(_) => write!(f, "rover"),
-            DeviceType::Drone(_) => write!(f, "drone"),
+            DeviceType::Rover(_) => write!(f, "Rover"),
+            DeviceType::Drone(_) => write!(f, "Drone"),
         }
     }
 }
