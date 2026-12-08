@@ -257,6 +257,6 @@ END EXPORT
 "#;
 
         let mut p = Parser::new();
-        p.parse_buffer(good.to_string());
+        p.parse_buffer(good.to_string()).unwrap();
     }
 }

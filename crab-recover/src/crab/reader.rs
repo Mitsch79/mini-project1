@@ -11,7 +11,7 @@
 // Schnittstellendefinition:
 //
 
-use std::assert_matches;
+use std::{fs, io};
 use std::env::args_os;
 use std::ffi::OsStr;
 use std::fmt::{Display, Formatter};
@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 #[derive(Default)]
 pub struct ReaderResult {
     pub files: Vec<CrabFile>,
-    pub errors: Vec<io::Error>,
+    pub errors: Vec<Error>,
 }
 pub struct CrabFile {
     pub path: PathBuf,
@@ -176,20 +176,20 @@ mod tests {
     #[test]
     fn test_valid_crab_extension() {
         let path = Path::new("drone.crab");
-        assert_eq!(is_crab_file(path), true);
+        assert!(is_crab_file(path));
     }
 
     #[test]
     fn test_invalid_crab_extension() {
         let path = Path::new("drone.txt");
-        assert_eq!(is_crab_file(path), false);
+        assert!(!is_crab_file(path));
     }
 
     #[test]
     fn test_uppercase_extension() {
         let path = Path::new("drone.CRAB");
 
-        assert_eq!(is_crab_file(path), false);
+        assert!(!is_crab_file(path));
     }
 
     #[test]
@@ -215,7 +215,7 @@ mod tests {
 
         assert_eq!(result.errors.len(), 0);
         assert_eq!(result.files.len(), 1);
-        assert_eq!(result.files.iter().any(|file| file.path == file_path), true);
+        assert!(result.files.iter().any(|file| file.path == file_path));
 
         fs::remove_dir_all(&test_dir)?;
 
@@ -242,9 +242,9 @@ mod tests {
         let result = collect_crab_files(&test_dir);
 
         assert_eq!(result.errors.len(), 0);
-        assert_eq!(result.files.iter().any(|file| file.path == drone), true);
-        assert_eq!(result.files.iter().any(|file| file.path == rover), true);
-        assert_eq!(result.files.iter().any(|file| file.path == notes), false);
+        assert!(result.files.iter().any(|file| file.path == drone));
+        assert!(result.files.iter().any(|file| file.path == rover));
+        assert!(!result.files.iter().any(|file| file.path == notes));
 
         fs::remove_dir_all(&test_dir)?;
 
@@ -280,7 +280,7 @@ mod tests {
 
         let result = collect_crab_files(&test_dir);
 
-        assert_eq!(result.files.is_empty(), true);
+        assert!(result.files.is_empty());
         assert_eq!(result.errors.len(), 1);
         assert_eq!(result.errors[0].kind(), io::ErrorKind::NotFound);
 
@@ -308,7 +308,7 @@ mod tests {
 
         let result = read_lines(input.as_slice());
 
-        assert_matches!(result, Err(_));
+        assert!(result.is_err());
     }
 
     // Tests for parse_arguments()
