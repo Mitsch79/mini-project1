@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
-use crate::inventory::device::{Common, DeviceEntry, DeviceStatus, DeviceType, DriveType, Drone, Rover};
 use crate::crab::syntax::{Field, Record, Section, Value};
+use crate::inventory::device::{
+    Common, DeviceEntry, DeviceStatus, DeviceType, DriveType, Drone, Rover,
+};
 
 type Failure = (usize, String);
 
