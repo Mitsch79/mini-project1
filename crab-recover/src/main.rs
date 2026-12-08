@@ -1,5 +1,6 @@
 use crab::parser::parse;
 use crab::reader::{ParseArgumentError, collect_crab_files, parse_arguments};
+use inventory::deduplicator::deduplicate;
 use inventory::device::DeviceEntry;
 use inventory::validator::validate;
 
@@ -10,6 +11,7 @@ mod crab {
 }
 
 mod inventory {
+    pub mod deduplicator;
     pub mod device;
     pub mod validator;
 }
@@ -46,16 +48,21 @@ fn main() {
         }
     }
 
+    let (unique_devices, duplicates) = deduplicate(devices);
+
     DeviceEntry::print_header();
-    for device in &devices {
+    for device in &unique_devices {
         println!("{}", device);
     }
 
     for error in &errors {
         eprintln!("An error occured : {}", error);
     }
+    for dup in &duplicates {
+        eprintln!("{}", dup);
+    }
 
-    if !errors.is_empty() {
+    if !errors.is_empty() && !duplicates.is_empty() {
         std::process::exit(1);
     }
 }

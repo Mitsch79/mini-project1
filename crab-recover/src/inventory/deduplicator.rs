@@ -5,7 +5,7 @@
 ///
 /// Schnittstellendefinition:
 ///
-use crate::crab::device::*;
+use crate::inventory::device::*;
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry::Vacant;
