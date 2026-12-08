@@ -1,14 +1,20 @@
-use crab::parser::Parser;
-use crab::reader::{collect_crab_files, parse_arguments, ParseArgumentError};
+use crab::parser::parse;
+use crab::reader::{ParseArgumentError, collect_crab_files, parse_arguments};
+use inventory::device::DeviceEntry;
+use inventory::validator::validate;
 
 mod crab {
-    pub mod device;
     pub mod parser;
     pub mod reader;
+    pub mod syntax;
+}
+
+mod inventory {
+    pub mod device;
+    pub mod validator;
 }
 
 fn main() {
-    // test commandline
     let path = match parse_arguments() {
         Ok(path) => path,
         Err(error) => {
@@ -21,23 +27,35 @@ fn main() {
         }
     };
 
-    //find and read .crab files
     let result = collect_crab_files(&path);
 
-    //output
-    println!("Found {} .crab files", result.files.len());
+    let mut errors: Vec<String> = result.errors.iter().map(|e| e.to_string()).collect();
+    let mut records = vec![];
 
     for file in &result.files {
-        println!("File: {}", file.path.display());
+        let parsed = parse(file);
+        records.extend(parsed.records);
+        errors.extend(parsed.errors);
+    }
 
-        //output file content
-        for line in &file.lines {
-            println!("{}", line);
+    let mut devices = vec![];
+    for record in &records {
+        match validate(record) {
+            Ok(device) => devices.push(device),
+            Err(message) => errors.push(message),
         }
     }
 
-    for error in &result.errors {
-        eprintln!("Error: {}", error);
+    DeviceEntry::print_header();
+    for device in &devices {
+        println!("{}", device);
     }
-    Parser::good_case();
+
+    for error in &errors {
+        eprintln!("An error occured : {}", error);
+    }
+
+    if !errors.is_empty() {
+        std::process::exit(1);
+    }
 }
