@@ -1,4 +1,5 @@
 use crab::parser::parse;
+use inventory::validator::validate;
 use crab::reader::{ParseArgumentError, collect_crab_files, parse_arguments};
 
 mod crab {
@@ -34,6 +35,14 @@ fn main() {
         let parsed = parse(file);
         records.extend(parsed.records);
         errors.extend(parsed.errors);
+    }
+
+    let mut devices = vec![];
+    for record in &records {
+        match validate(record) {
+            Ok(device) => devices.push(device),
+            Err(message) => errors.push(message),
+        }
     }
 
     for error in &errors {
