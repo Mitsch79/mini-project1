@@ -1,120 +1,90 @@
-use std::io::{Error, ErrorKind};
+use std::mem;
+use std::path::PathBuf;
 
-/// Parser state machine
+use super::line::{Line, classify};
+use crate::crab::syntax::{Field, Record, Section};
+
 #[derive(Debug)]
 enum State {
     Init,
     File,
-    Device,
-    // Common,
-    // Drone,
-    // Rover,
+    InRecord(Record),
+    Skipping,
     End,
 }
 
+type Step = (State, Result<(), String>);
+
 #[derive(Debug)]
 pub struct StateMachine {
+    path: PathBuf,
     current: State,
-    current_buffer: Vec<(String, String)>,
-    pub valid_results: Vec<Vec<(String, String)>>,
+    pub records: Vec<Record>,
 }
 
 impl StateMachine {
-    pub fn new() -> Self {
+    pub fn new(path: PathBuf) -> Self {
         Self {
+            path,
             current: State::Init,
-            current_buffer: vec![],
-            valid_results: vec![],
+            records: vec![],
         }
     }
 
-    fn next_state(&mut self, next: State) {
-        // dbg!(&next);
+    /// Feeds one line. Returns the error as a string if the line is refused.
+    pub fn feed_me(&mut self, line_no: usize, raw: &str) -> Result<(), String> {
+        let line = classify(raw);
+        if matches!(line, Ok(Line::Blank | Line::Comment)) {
+            return Ok(());
+        }
+
+        let (next, outcome) = match mem::replace(&mut self.current, State::Init) {
+            State::Init => match line {
+                Ok(Line::Header) => (State::File, Ok(())),
+                _ => (State::Init, Err("CRAB file is invalid".into())),
+            },
+            State::File => match line {
+                Ok(Line::Begin { kind, id }) => (self.start(line_no, kind, id), Ok(())),
+                Ok(Line::EndExport) => (State::End, Ok(())),
+                Ok(_) => (
+                    State::File,
+                    Err("unexpected content outside a record".into()),
+                ),
+                Err(message) => (State::File, Err(message)),
+            },
+            State::InRecord(record) => self.in_record(record, line_no, line),
+            State::Skipping => match line {
+                Ok(Line::Begin { kind, id }) => (self.start(line_no, kind, id), Ok(())),
+                Ok(Line::EndExport) => (State::End, Ok(())),
+                _ => (State::Skipping, Ok(())),
+            },
+            State::End => (State::End, Err("content after END EXPORT".into())),
+        };
+
         self.current = next;
+        outcome
     }
 
-    pub fn feed_me(&mut self, line: &str) -> Result<(), Error> {
-        // println!("{}", line);
-        match self.current {
-            State::Init => {
-                if line.is_empty() || line.starts_with(';') {
-                    // these are fine
-                } else if line.contains("CRAB 1") {
-                    self.next_state(State::File);
-                } else {
-                    return Err(Error::new(ErrorKind::InvalidInput, "CRAB file is invalid"));
-                }
-            }
-            State::File => {
-                // there could be other sections than device as the crab fileformat document shows
-                if line.starts_with(";") {
-                    // skip comment
-                } else if line.contains("BEGIN DEVICE") {
-                    self.next_state(State::Device);
-                    // find id
-                    // could we use trim_matches('"')?
-                    if let Some(x) = line.find("\"") {
-                        let id_string_raw = &line[x + 1..];
-                        if let Some(y) = id_string_raw.find("\"") {
-                            // println!("{} {}", y, id_string_raw);
-                            self.current_buffer
-                                .push(("id".to_owned(), id_string_raw[0..y].to_owned()));
-                        } else {
-                            return Err(Error::new(
-                                ErrorKind::InvalidInput,
-                                format!("No closing \" in {}", id_string_raw),
-                            ));
-                        }
-                    } else {
-                        return Err(Error::new(
-                            ErrorKind::InvalidInput,
-                            format!("No id found in {}", line),
-                        ));
-                    }
-                } else if line.contains("END EXPORT") {
-                    self.next_state(State::End);
-                }
-            }
-            State::Device => {
-                if line.starts_with(";") {
-                    // skip comment
-                } else if line.contains("END DEVICE") {
-                    self.valid_results.push(self.current_buffer.clone());
-                    self.current_buffer = vec![];
-                    self.next_state(State::File);
-                } else if line.contains("=") {
-                    // key value
-                    let pair = line.split_once("=");
-                    if let Some((k, v)) = pair {
-                        // println!("Pair {}: {}", k, v);
-                        self.current_buffer
-                            .push((k.trim().to_owned(), v.trim().trim_matches('"').to_owned()));
-                    }
-                } else if line.contains("END EXPORT") {
-                    self.next_state(State::End);
-                } else {
-                    // section, e.g. COMMON
-                    let word = line.trim();
-                    if word.contains(" ") {
-                        return Err(Error::new(
-                            ErrorKind::Unsupported,
-                            format!(
-                                "Expected section, but got more than one word: {}",
-                                line.trim()
-                            ),
-                        ));
-                    }
-                    self.current_buffer
-                        .push(("section".to_owned(), word.to_owned()));
-                }
-            }
-            State::End => {
-                return Err(Error::new(
-                    ErrorKind::Unsupported,
-                    "CRAB file already ended".to_owned(),
-                ));
-            }
-        }
-        Ok(())
+    fn start(&self, line_no: usize, kind: String, id: String) -> State {
+        State::InRecord(Record {
+            kind,
+            id,
+            path: self.path.clone(),
+            line: line_no,
+            sections: vec![],
+        })
     }
+
+    fn in_record(
+        &mut self,
+        mut record: Record,
+        line_no: usize,
+        line: Result<Line, String>,
+    ) -> Step {
+       todo!()
+    }
+}
+
+fn reject(record: &Record, message: &str) -> Step {
+    todo!()
 }
