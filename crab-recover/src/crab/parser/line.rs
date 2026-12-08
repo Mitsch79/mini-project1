@@ -133,4 +133,37 @@ mod tests {
         assert!(classify("BEGIN DEVICE dr-001").is_err());
         assert!(classify("two words").is_err());
     }
+
+    #[test]
+    fn decodes_doubled_quotes() {
+        let value = |line: &str| match classify(line) {
+            Ok(Line::Field { value, .. }) => value,
+            other => panic!("expected a field, got {other:?}"),
+        };
+        assert_eq!(
+            value(r#"title = "The ""Blue"" Editon""#),
+            Value::Str(r#"The "Blue" Edition"#.into())
+        );
+        assert_eq!(
+            value(r#"t = """Quoted""""#),
+            Value::Str(r#""Quoted""#.into())
+        );
+        assert_eq!(value(r#"t = """""#), Value::Str(r#"""#.into()));
+        assert_eq!(value(r#"t = """#), Value::Str("".into()));
+
+        assert_eq!(
+            classify(r#"BEGIN DEVICE "id""1""#),
+            Ok(Line::Begin {
+                kind: "DEVICE".into(),
+                id: r#"id"1"#.into()
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_lone_quotes() {
+        assert!(classify(r#"t = "bad"quote""#).is_err());
+        assert!(classify(r#"t = """"#).is_err());
+        assert!(classify(r#"BEGIN DEVICE "a"b""#).is_err());
+    }
 }
