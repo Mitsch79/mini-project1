@@ -1,5 +1,6 @@
 use std::fmt;
 
+#[derive(Debug, PartialEq)]
 pub enum DeviceStatus {
     Available,
     Maintenance,
@@ -18,6 +19,7 @@ impl fmt::Display for DeviceStatus {
     }
 }
 
+#[derive(Debug, PartialEq)]
 pub struct Common {
     pub name: Option<String>,
     pub manufacturer: Option<String>,
@@ -38,6 +40,7 @@ impl fmt::Display for Common {
     }
 }
 
+#[derive(Debug, PartialEq)]
 pub struct Drone {
     pub model: Option<String>,
     pub battery_capacity_mah: Option<u32>,
@@ -61,6 +64,7 @@ impl fmt::Display for Drone {
     }
 }
 
+#[derive(Debug, PartialEq)]
 pub enum DriveType {
     Wheels,
     Tracks,
@@ -87,6 +91,7 @@ impl From<&str> for DriveType {
     }
 }
 
+#[derive(Debug, PartialEq)]
 pub struct Rover {
     pub drive_type: DriveType,
     pub mileage_km: Option<f64>,
@@ -110,6 +115,7 @@ impl fmt::Display for Rover {
     }
 }
 
+#[derive(Debug, PartialEq)]
 pub enum DeviceType {
     Rover(Rover),
     Drone(Drone),
@@ -126,6 +132,7 @@ impl fmt::Display for DeviceType {
     }
 }
 
+#[derive(Debug, PartialEq)]
 pub struct DeviceEntry {
     pub id: Option<String>,
     pub common: Common,
