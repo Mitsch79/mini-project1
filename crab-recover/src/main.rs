@@ -1,8 +1,11 @@
+use crab::parser::Parser;
+use crab::reader::{collect_crab_files, parse_arguments, ParseArgumentError};
+
 mod crab {
+    pub mod device;
+    pub mod parser;
     pub mod reader;
 }
-
-use crab::reader::{ParseArgumentError, collect_crab_files, parse_arguments};
 
 fn main() {
     // test commandline
@@ -36,4 +39,5 @@ fn main() {
     for error in &result.errors {
         eprintln!("Error: {}", error);
     }
+    Parser::good_case();
 }

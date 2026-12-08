@@ -14,13 +14,9 @@
 use std::assert_matches;
 use std::env::args_os;
 use std::ffi::OsStr;
-use std::fmt::Display;
-use std::fmt::Formatter;
-use std::fs;
+use std::fmt::{Display, Formatter};
 use std::fs::File;
-use std::io;
-use std::io::{BufRead, BufReader};
-use std::io::{Error, ErrorKind};
+use std::io::{BufRead, BufReader, Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
 #[derive(Default)]
