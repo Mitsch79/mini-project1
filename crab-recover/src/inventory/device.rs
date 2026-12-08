@@ -4,7 +4,6 @@ pub enum DeviceStatus {
     Available,
     Maintenance,
     Retired,
-    None,
 }
 
 impl fmt::Display for DeviceStatus {
@@ -13,7 +12,6 @@ impl fmt::Display for DeviceStatus {
             DeviceStatus::Available => write!(f, "available"),
             DeviceStatus::Maintenance => write!(f, "maintenance"),
             DeviceStatus::Retired => write!(f, "retired"),
-            DeviceStatus::None => write!(f, ""),
         }
     }
 }
@@ -113,7 +111,6 @@ impl fmt::Display for Rover {
 pub enum DeviceType {
     Rover(Rover),
     Drone(Drone),
-    None,
 }
 
 impl fmt::Display for DeviceType {
@@ -121,7 +118,6 @@ impl fmt::Display for DeviceType {
         match self {
             DeviceType::Rover(_) => write!(f, "rover"),
             DeviceType::Drone(_) => write!(f, "drone"),
-            DeviceType::None => write!(f, ""),
         }
     }
 }
@@ -133,18 +129,6 @@ pub struct DeviceEntry {
 }
 
 impl DeviceEntry {
-    pub fn new() -> Self {
-        Self {
-            id: None,
-            common: Common {
-                name: None,
-                manufacturer: None,
-                serial_number: None,
-                status: DeviceStatus::None,
-            },
-            device: DeviceType::None,
-        }
-    }
     pub fn print_header() {
         println!(
             "id\ttype\tname\tmanufacturer\tserial_number\tstatus\tmodel\tbattery_capacity_mah\tflight_hours\tdrive_type\tmileage_km\toperating_hours"
@@ -167,10 +151,6 @@ impl fmt::Display for DeviceEntry {
             }
             DeviceType::Rover(rover) => {
                 write!(f, "{}\t\t\t\t{}", device, rover)
-            }
-            DeviceType::None => {
-                // println!("Error");
-                Err(fmt::Error)
             }
         }
     }
