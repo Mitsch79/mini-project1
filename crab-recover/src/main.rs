@@ -1,3 +1,4 @@
+use crab::parser::parse;
 use crab::reader::{ParseArgumentError, collect_crab_files, parse_arguments};
 
 mod crab {
@@ -12,7 +13,6 @@ mod inventory {
 }
 
 fn main() {
-    // test commandline
     let path = match parse_arguments() {
         Ok(path) => path,
         Err(error) => {
@@ -25,22 +25,18 @@ fn main() {
         }
     };
 
-    //find and read .crab files
     let result = collect_crab_files(&path);
 
-    //output
-    println!("Found {} .crab files", result.files.len());
+    let mut errors: Vec<String> = result.errors.iter().map(|e| e.to_string()).collect();
+    let mut records = vec![];
 
     for file in &result.files {
-        println!("File: {}", file.path.display());
-
-        //output file content
-        for line in &file.lines {
-            println!("{}", line);
-        }
+        let parsed = parse(file);
+        records.extend(parsed.records);
+        errors.extend(parsed.errors);
     }
 
-    for error in &result.errors {
-        eprintln!("Error: {}", error);
+    for error in &errors {
+        eprintln!("An error occured : {}", error);
     }
 }
