@@ -32,6 +32,7 @@ pub fn parse(file: &CrabFile) -> ParseResult {
 mod tests {
     use super::*;
     use crate::crab::syntax::{Field, Value};
+    use crate::inventory::validator::validate;
 
     fn crab_file(text: &str) -> CrabFile {
         CrabFile {
@@ -99,5 +100,51 @@ END EXPORT
         );
         assert_eq!(field(1, 1).value, Value::Int("6000".into()));
         assert_eq!(field(1, 2).value, Value::Decimal("42.5".into()));
+    }
+
+    #[test]
+    fn records_feed_the_validator() {
+        let rows: Vec<String> = parse(&crab_file(GOOD))
+            .records
+            .iter()
+            .map(|record| validate(record).unwrap().to_string())
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "dr-001\tdrone\t Northwind \tFERROS Demo\tD-1001\tavailable\tSurveyor\t6000\t42.5\t\t\t",
+                "rv-001\trover\tPebble\tFERROS Demo\tG-2001\tmaintenance\t\t\t\ttracks\t128\t64",
+            ]
+        );
+    }
+
+    #[test]
+    fn diagnostics_locate_the_problem() {
+        let result = parse(&crab_file("CRAB 2\n"));
+        assert!(result.records.is_empty());
+        assert_eq!(result.errors, ["export/a.crab:1: CRAB file is invalid"]);
+
+        let text = "CRAB 1\nBEGIN DEVICE \"x\"\n  name = \"a\"\n  COMMON\nEND DEVICE\nEND EXPORT\n";
+        let result = parse(&crab_file(text));
+        assert!(result.records.is_empty());
+        assert_eq!(
+            result.errors,
+            ["export/a.crab:3: rejected record \"x\": field name is outside a section"]
+        );
+    }
+
+    #[test]
+    fn keeps_record_type_and_recovers_at_next_begin() {
+        let text =
+            "CRAB 1\nBEGIN ENTRY \"e-1\"\n  A\nBEGIN ENTRY \"e-2\"\n  B\nEND ENTRY\nEND EXPORT\n";
+        let result = parse(&crab_file(text));
+        assert_eq!(
+            result.errors,
+            ["export/a.crab:4: rejected record \"e-1\": record is not closed"]
+        );
+        assert_eq!(result.records.len(), 1);
+        assert_eq!(result.records[0].kind, "ENTRY");
+        assert_eq!(result.records[0].id, "e-2");
+        assert_eq!(result.records[0].line, 4);
     }
 }
