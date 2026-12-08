@@ -23,7 +23,8 @@ pub fn classify(raw: &str) -> Result<Line, String> {
     if text.starts_with(';') {
         return Ok(Line::Comment);
     }
-    if text == "CRAB 1" { // Hardcoded for now, not ideal?
+    if text == "CRAB 1" {
+        // Hardcoded for now, not ideal?
         return Ok(Line::Header);
     }
     if text == "END EXPORT" {
@@ -33,10 +34,11 @@ pub fn classify(raw: &str) -> Result<Line, String> {
         let (kind, id) = rest
             .split_once(' ')
             .ok_or_else(|| format!("expected BEGIN <TYPE> <id>, found {text}"))?;
-        let id = unquote(id).ok_or_else(|| format!("record ID must be quoted, found {id}"))?;
+        let id =
+            unquote(id).ok_or_else(|| format!("record ID must be a quoted string, found {id}"))?;
         return Ok(Line::Begin {
             kind: kind.to_owned(),
-            id: id.to_owned(),
+            id,
         });
     }
     if let Some(kind) = text.strip_prefix("END ") {
@@ -47,7 +49,7 @@ pub fn classify(raw: &str) -> Result<Line, String> {
     if let Some((name, value)) = text.split_once('=') {
         return Ok(Line::Field {
             name: name.trim_matches([' ', '\t']).to_owned(),
-            value: to_value(value.trim_matches([' ', '\t'])),
+            value: to_value(value.trim_matches([' ', '\t']))?,
         });
     }
     if text.contains([' ', '\t']) {
@@ -56,15 +58,24 @@ pub fn classify(raw: &str) -> Result<Line, String> {
     Ok(Line::Section(text.to_owned()))
 }
 
-fn unquote(text: &str) -> Option<&str> {
-    text.strip_prefix('"')?.strip_suffix('"')
+fn unquote(text: &str) -> Option<String> {
+    let inner = text.strip_prefix('"')?.strip_suffix('"')?;
+    if inner.replace("\"\"", "").contains('"') {
+        return None;
+    }
+    Some(inner.replace("\"\"", "\""))
 }
 
-fn to_value(raw: &str) -> Value {
-    match unquote(raw) {
-        Some(inner) => Value::Str(inner.to_owned()),
-        None if raw.contains('.') => Value::Decimal(raw.to_owned()),
-        None => Value::Int(raw.to_owned()),
+fn to_value(raw: &str) -> Result<Value, String> {
+    if raw.starts_with('"') {
+        return unquote(raw)
+            .map(Value::Str)
+            .ok_or_else(|| format!("invalid string {raw}"));
+    }
+    if raw.contains('.') {
+        Ok(Value::Decimal(raw.to_owned()))
+    } else {
+        Ok(Value::Int(raw.to_owned()))
     }
 }
 
@@ -106,7 +117,10 @@ mod tests {
             classify("    name = \" Northwind \""),
             field("name", Value::Str(" Northwind ".into()))
         );
-        assert_eq!(classify("mah=6000"), field("mah", Value::Int("6000".into())));
+        assert_eq!(
+            classify("mah=6000"),
+            field("mah", Value::Int("6000".into()))
+        );
         assert_eq!(
             classify("hours = 42.5"),
             field("hours", Value::Decimal("42.5".into()))

@@ -1,7 +1,7 @@
 use crab::parser::parse;
+use crab::reader::{ParseArgumentError, collect_crab_files, parse_arguments};
 use inventory::device::DeviceEntry;
 use inventory::validator::validate;
-use crab::reader::{ParseArgumentError, collect_crab_files, parse_arguments};
 
 mod crab {
     pub mod parser;
