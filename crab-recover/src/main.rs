@@ -1,4 +1,5 @@
 use crab::parser::parse;
+use inventory::device::DeviceEntry;
 use inventory::validator::validate;
 use crab::reader::{ParseArgumentError, collect_crab_files, parse_arguments};
 
@@ -45,7 +46,16 @@ fn main() {
         }
     }
 
+    DeviceEntry::print_header();
+    for device in &devices {
+        println!("{}", device);
+    }
+
     for error in &errors {
         eprintln!("An error occured : {}", error);
+    }
+
+    if !errors.is_empty() {
+        std::process::exit(1);
     }
 }
