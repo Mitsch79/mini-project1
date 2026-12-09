@@ -22,6 +22,11 @@ pub fn parse(file: &CrabFile) -> ParseResult {
         }
     }
 
+    let last_line = file.lines.len();
+    for message in machine.finish() {
+        errors.push(format!("{}:{}: {}", file.path.display(), last_line, message));
+    }
+
     ParseResult {
         records: machine.records,
         errors,
