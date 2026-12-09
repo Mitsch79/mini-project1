@@ -241,7 +241,7 @@ mod tests {
     }
 
     fn rejected(record: Record) -> String {
-        validate(&record).err().expect("record should be rejected")
+        validate(&record).expect_err("record should be rejected")
     }
 
     #[test]
