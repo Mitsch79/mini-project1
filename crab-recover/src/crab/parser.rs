@@ -22,6 +22,11 @@ pub fn parse(file: &CrabFile) -> ParseResult {
         }
     }
 
+    let last_line = file.lines.len();
+    for message in machine.finish() {
+        errors.push(format!("{}:{}: {}", file.path.display(), last_line, message));
+    }
+
     ParseResult {
         records: machine.records,
         errors,
@@ -146,5 +151,72 @@ END EXPORT
         assert_eq!(result.records[0].kind, "ENTRY");
         assert_eq!(result.records[0].id, "e-2");
         assert_eq!(result.records[0].line, 4);
+    }
+
+    const RECORD: &str = "BEGIN DEVICE \"x\"\n  COMMON\n    name = \"a\"\nEND DEVICE\n";
+
+    fn ids(result: &ParseResult) -> Vec<&str> {
+        result.records.iter().map(|r| r.id.as_str()).collect()
+    }
+
+    #[test]
+    fn missing_end_export_keeps_complete_records() {
+        let text = format!("CRAB 1\n{RECORD}");
+        let result = parse(&crab_file(&text));
+        assert_eq!(ids(&result), ["x"]);
+        assert_eq!(result.errors, ["export/a.crab:5: missing END EXPORT"]);
+    }
+
+    #[test]
+    fn missing_end_export_drops_unfinished_record() {
+        let text = format!("CRAB 1\n{RECORD}BEGIN DEVICE \"y\"\n  COMMON\n");
+        let result = parse(&crab_file(&text));
+        assert_eq!(ids(&result), ["x"]);
+        assert_eq!(
+            result.errors,
+            [
+                "export/a.crab:7: rejected record \"y\": record is not closed",
+                "export/a.crab:7: missing END EXPORT",
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_end_export_while_skipping_reports_once() {
+        // "y" is rejected on its END line, then the file ends while skipping
+        let text = format!("CRAB 1\n{RECORD}BEGIN DEVICE \"y\"\nEND ENTRY\n  COMMON\n");
+        let result = parse(&crab_file(&text));
+        assert_eq!(ids(&result), ["x"]);
+        assert_eq!(
+            result.errors,
+            [
+                "export/a.crab:7: rejected record \"y\": expected END DEVICE, found END ENTRY",
+                "export/a.crab:8: missing END EXPORT",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_blanks_and_comments_may_follow_end_export() {
+        let text = format!("CRAB 1\n{RECORD}END EXPORT\n\n; done\n{RECORD}");
+        let result = parse(&crab_file(&text));
+        assert_eq!(ids(&result), ["x"], "nothing is imported after END EXPORT");
+        assert_eq!(
+            result.errors,
+            (9..=12)
+                .map(|n| format!("export/a.crab:{n}: content after END EXPORT"))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn end_export_ends_an_unfinished_record() {
+        let text = "CRAB 1\nBEGIN DEVICE \"y\"\n  COMMON\nEND EXPORT\n";
+        let result = parse(&crab_file(text));
+        assert!(result.records.is_empty());
+        assert_eq!(
+            result.errors,
+            ["export/a.crab:4: rejected record \"y\": record is not closed"]
+        );
     }
 }

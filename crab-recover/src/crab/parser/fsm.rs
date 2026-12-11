@@ -65,6 +65,18 @@ impl StateMachine {
         outcome
     }
 
+    pub fn finish(&mut self) -> Vec<String> {
+        let err_msg = "missing END EXPORT";
+        match mem::replace(&mut self.current, State::End) {
+            State::File | State::Skipping => vec![err_msg.to_string()],
+            State::InRecord(record) => {
+                let (_, outcome) = reject(&record, "record is not closed");
+                vec![outcome.unwrap_err(), err_msg.to_string()]
+            }
+            State::Init | State::End => vec![],
+        }
+    }
+
     fn start(&self, line_no: usize, kind: String, id: String) -> State {
         State::InRecord(Record {
             kind,

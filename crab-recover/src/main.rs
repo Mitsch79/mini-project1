@@ -62,7 +62,7 @@ fn main() {
         eprintln!("{}", dup);
     }
 
-    if !errors.is_empty() && !duplicates.is_empty() {
+    if !errors.is_empty() || !duplicates.is_empty() {
         std::process::exit(1);
     }
 }
