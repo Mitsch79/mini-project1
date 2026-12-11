@@ -8,7 +8,6 @@
 use crate::inventory::device::*;
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry::Vacant;
 use std::error::Error;
 use std::fmt;
 
@@ -55,12 +54,11 @@ pub fn deduplicate(devices: Vec<DeviceEntry>) -> (Vec<DeviceEntry>, Vec<Duplicat
 
     for device in devices.into_iter() {
         if let Some(id) = device.id.clone() {
-            let entry = device_map.entry(id);
-            if let Vacant(empty) = entry {
-                empty.insert_entry(vec![device]);
-            } else {
-                entry.and_modify(|vec| vec.push(device));
-            }
+            // Thank you Jan <3
+            // Find the id,
+            // if vacant, create a new vector and push the device
+            // else, take the existing vector and push the device
+            device_map.entry(id).or_default().push(device);
         } else {
             result_error.push(DuplicationError {
                 kind: DuplicationKind::NoId,
