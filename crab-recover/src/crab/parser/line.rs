@@ -51,8 +51,7 @@ pub fn classify(raw: &str) -> Result<Line, String> {
         let (kind, id) = rest
             .split_once(' ')
             .ok_or_else(|| format!("expected BEGIN <TYPE> <id>, found {text}"))?;
-        let id =
-            unquote(id).ok_or_else(|| format!("record ID must be a quoted string, found {id}"))?;
+        let id = parse_quoted_string(id).map_err(|error| format!("invalid record ID: {error}"))?;
         return Ok(Line::Begin {
             kind: kind.to_owned(),
             id,
@@ -81,23 +80,21 @@ pub fn classify(raw: &str) -> Result<Line, String> {
 
 /// Entfernt die äußeren Anführungszeichen und decodiert doppelte
 /// Anführungszeichen im Inneren. Für Feldwerte und IDs gelten dieselben Regeln.
-fn unquote(text: &str) -> Option<String> {
-    // Fehlt eines der beiden äußeren Anführungszeichen, liefert ? sofort None.
-    let inner = text.strip_prefix('"')?.strip_suffix('"')?;
+fn parse_quoted_string(text: &str) -> Result<String, &'static str> {
+    let inner = text
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .ok_or("expected a quoted string")?;
 
-    // Tabs sind in Werten und IDs nicht erlaubt, weil wir die sonst ausgeben und
-    // damit das TSV-Format brechen würden.
     if inner.contains('\t') {
-        return None;
+        return Err("tab in quoted string");
     }
 
-    // Bleibt nach dem probeweisen Entfernen aller Paare ein einzelnes
-    // Anführungszeichen übrig, ist die Zeichenkette ungültig.
     if inner.replace("\"\"", "").contains('"') {
-        return None;
+        return Err("unpaired double quote");
     }
-    // Im ursprünglichen Inhalt wird jedes Paar zu einem Anführungszeichen.
-    Some(inner.replace("\"\"", "\""))
+
+    Ok(inner.replace("\"\"", "\""))
 }
 
 /// Prüft die CRAB-Zahlensyntax. Der Validator wandelt den Text später in den
@@ -126,9 +123,9 @@ fn parse_number_syntax(value: &str) -> Result<Value, String> {
 /// als Ganzzahl in den Datensatz eingeht.
 fn to_value(raw: &str) -> Result<Value, String> {
     if raw.starts_with('"') {
-        return unquote(raw)
+        return parse_quoted_string(raw)
             .map(Value::Str)
-            .ok_or_else(|| format!("invalid string {raw}"));
+            .map_err(|error| format!("invalid string: {error}"));
     }
 
     parse_number_syntax(raw)
@@ -286,23 +283,42 @@ mod tests {
     #[test]
     fn rejects_lone_quotes() {
         // Auch in einer ID muss jedes innere Anführungszeichen verdoppelt sein.
-        let cases = [r#"t = "bad"quote""#, r#"t = """"#, r#"BEGIN DEVICE "a"b""#];
+        let cases = [
+            (
+                r#"t = "bad"quote""#,
+                "invalid string: unpaired double quote",
+            ),
+            (r#"t = """"#, "invalid string: unpaired double quote"),
+            (
+                r#"BEGIN DEVICE "a"b""#,
+                "invalid record ID: unpaired double quote",
+            ),
+        ];
 
-        for input in cases {
-            assert!(classify(input).is_err(), "Eingabe: {input:?}");
+        for (input, expect) in cases {
+            assert_eq!(classify(input), Err(expect.into()), "Eingabe: {input:?}");
         }
     }
 
     #[test]
     fn rejects_tabs_in_strings_and_ids() {
         let cases = [
-            "name = \"North\twind\"",
-            "manufacturer = \"FERROS\tDemo\"",
-            "BEGIN DEVICE \"dr\t001\"",
+            (
+                "name = \"North\twind\"",
+                "invalid string: tab in quoted string",
+            ),
+            (
+                "manufacturer = \"FERROS\tDemo\"",
+                "invalid string: tab in quoted string",
+            ),
+            (
+                "BEGIN DEVICE \"dr\t001\"",
+                "invalid record ID: tab in quoted string",
+            ),
         ];
 
-        for input in cases {
-            assert!(classify(input).is_err(), "Input: {input:?}");
+        for (input, expect) in cases {
+            assert_eq!(classify(input), Err(expect.into()), "Eingabe: {input:?}");
         }
     }
 
@@ -330,7 +346,11 @@ mod tests {
         ];
 
         for input in cases {
-            assert!(classify(input).is_err(), "Input: {input:?}");
+            assert_eq!(
+                classify(input),
+                Err("bare CR is not allowed".into()),
+                "Eingabe: {input:?}"
+            );
         }
     }
 }
