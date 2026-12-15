@@ -60,7 +60,6 @@ pub fn parse(file: &CrabFile) -> ParseResult {
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
-    use std::path::PathBuf;
 
     use super::*;
     use crate::crab::syntax::{Field, Value};
@@ -305,5 +304,17 @@ END EXPORT
                 if path == &file.path
                     && message == r#"rejected record "y": record is not closed"#
         );
+    }
+
+    // Wir stellen mit dem Test sicher, dass die Prüfung auf ein einzelnes CR nicht bei \r\n anschlägt.
+    // BufRead::lines sollte die entfernt haben.
+    #[test]
+    fn accepts_mixed_line_endings() {
+        let input = "CRAB 1\r\n; Kommentar\nEND EXPORT\r\n";
+
+        let result = parse(&crab_file(input));
+
+        assert!(result.errors.is_empty());
+        assert!(result.records.is_empty());
     }
 }

@@ -18,6 +18,12 @@ pub enum Line {
 
 /// Bestimmt den Zeilentyp und meldet Fehler beim Zerlegen der Zeile.
 pub fn classify(raw: &str) -> Result<Line, String> {
+    // BufRead::lines hat reguläre LF- und CRLF-Zeilenenden
+    // bereits entfernt. Jedes verbleibende CR ist ungültig.
+    if raw.contains('\r') {
+        return Err("bare CR is not allowed".into());
+    }
+
     // Nur Leerzeichen und Tabulatoren am Zeilenrand entfernen.
     // Leerzeichen innerhalb der Anführungszeichen gehören zum Inhalt.
     let text = raw.trim_matches([' ', '\t']);
@@ -78,6 +84,13 @@ pub fn classify(raw: &str) -> Result<Line, String> {
 fn unquote(text: &str) -> Option<String> {
     // Fehlt eines der beiden äußeren Anführungszeichen, liefert ? sofort None.
     let inner = text.strip_prefix('"')?.strip_suffix('"')?;
+
+    // Tabs sind in Werten und IDs nicht erlaubt, weil wir die sonst ausgeben und
+    // damit das TSV-Format brechen würden.
+    if inner.contains('\t') {
+        return None;
+    }
+
     // Bleibt nach dem probeweisen Entfernen aller Paare ein einzelnes
     // Anführungszeichen übrig, ist die Zeichenkette ungültig.
     if inner.replace("\"\"", "").contains('"') {
@@ -277,6 +290,47 @@ mod tests {
 
         for input in cases {
             assert!(classify(input).is_err(), "Eingabe: {input:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_tabs_in_strings_and_ids() {
+        let cases = [
+            "name = \"North\twind\"",
+            "manufacturer = \"FERROS\tDemo\"",
+            "BEGIN DEVICE \"dr\t001\"",
+        ];
+
+        for input in cases {
+            assert!(classify(input).is_err(), "Input: {input:?}");
+        }
+    }
+
+    #[test]
+    fn accepts_tabs_outside_strings() {
+        let input = "\tname\t=\t\"Northwind\"\t";
+
+        assert_eq!(
+            classify(input),
+            Ok(Line::Field {
+                name: "name".into(),
+                value: Value::Str("Northwind".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_bare_carriage_returns() {
+        let cases = [
+            "name = \"North\rwind\"",
+            "BEGIN DEVICE \"dr\r001\"",
+            "; Kommentar\rmit Fehler",
+            "COMMON\r",
+            "\r",
+        ];
+
+        for input in cases {
+            assert!(classify(input).is_err(), "Input: {input:?}");
         }
     }
 }
