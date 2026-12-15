@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, path::PathBuf};
 
 #[derive(Debug, PartialEq)]
 pub enum DeviceStatus {
@@ -128,11 +128,19 @@ impl fmt::Display for DeviceType {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
+pub struct SourceLocation {
+    pub path: PathBuf,
+    pub line: usize,
+}
+
+#[derive(Debug)]
 pub struct DeviceEntry {
-    pub id: Option<String>,
+    // Die id kann nicht None sein, dann wird das Gerät vom Validator bereits verworfen
+    pub id: String,
     pub common: Common,
     pub device: DeviceType,
+    pub source: SourceLocation,
 }
 
 impl DeviceEntry {
@@ -145,12 +153,7 @@ impl DeviceEntry {
 
 impl fmt::Display for DeviceEntry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let device = format!(
-            "{}\t{}\t{}",
-            self.id.as_deref().unwrap_or(""),
-            self.device,
-            self.common
-        );
+        let device = format!("{}\t{}\t{}", self.id, self.device, self.common);
         // println!("device {}", device);
         match &self.device {
             DeviceType::Drone(drone) => {
@@ -163,6 +166,12 @@ impl fmt::Display for DeviceEntry {
     }
 }
 
+impl PartialEq for DeviceEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.common == other.common && self.device == other.device
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,7 +179,7 @@ mod tests {
     #[test]
     fn rover_output() {
         let x = DeviceEntry {
-            id: Some("1".into()),
+            id: String::from("1"),
             common: Common {
                 name: Some("test".into()),
                 manufacturer: Some("test".into()),
@@ -182,6 +191,10 @@ mod tests {
                 mileage_km: Some(12.3),
                 operating_hours: Some(12.3),
             }),
+            source: SourceLocation {
+                path: PathBuf::from("/test/file.crab"),
+                line: 1,
+            },
         };
         assert_eq!(
             x.to_string(),
@@ -192,7 +205,7 @@ mod tests {
     #[test]
     fn drone_output() {
         let x = DeviceEntry {
-            id: Some("1".into()),
+            id: String::from("1"),
             common: Common {
                 name: Some("test".into()),
                 manufacturer: Some("test".into()),
@@ -204,6 +217,10 @@ mod tests {
                 battery_capacity_mah: Some(123),
                 flight_hours: Some(12.3),
             }),
+            source: SourceLocation {
+                path: PathBuf::from("/test/file.crab"),
+                line: 1,
+            },
         };
         assert_eq!(
             x.to_string(),

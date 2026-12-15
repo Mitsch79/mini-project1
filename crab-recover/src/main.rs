@@ -1,11 +1,26 @@
-use crab::parser::parse;
-use crab::reader::{ParseArgumentError, collect_crab_files, parse_arguments};
+use std::collections::HashSet;
+use std::env::{self, ArgsOs};
+use std::process::ExitCode;
+
+use crab::reader::collect_crab_files;
 use inventory::deduplicator::deduplicate;
 use inventory::device::DeviceEntry;
-use inventory::validator::validate;
+
+use crate::cli::args::read_args;
+use crate::crab::parser::parse_files;
+use crate::inventory::validator::validate_records;
+use runtime_error::RuntimeError;
+
+mod runtime_error;
+
+mod cli {
+    pub mod args;
+    pub mod cli_error;
+}
 
 mod crab {
     pub mod parser;
+    pub mod parser_error;
     pub mod reader;
     pub mod syntax;
 }
@@ -13,56 +28,80 @@ mod crab {
 mod inventory {
     pub mod deduplicator;
     pub mod device;
+    pub mod duplication_error;
+    pub mod validation_error;
     pub mod validator;
 }
 
-fn main() {
-    let path = match parse_arguments() {
-        Ok(path) => path,
-        Err(error) => {
-            eprintln!("Error: {}", error);
-            let exit_code = match error {
-                ParseArgumentError::FilesystemError(_) => 1,
-                _ => 2,
-            };
-            std::process::exit(exit_code);
-        }
-    };
-
-    let result = collect_crab_files(&path);
-
-    let mut errors: Vec<String> = result.errors.iter().map(|e| e.to_string()).collect();
+fn run(args: &mut ArgsOs) -> Result<(), Vec<RuntimeError>> {
+    let mut errors: Vec<RuntimeError> = vec![];
     let mut records = vec![];
+    let mut devices = vec![];
 
-    for file in &result.files {
-        let parsed = parse(file);
+    // Prüfen der übergebenen CLI-Argumente
+    let path = read_args(args).map_err(|error| vec![RuntimeError::from(error)])?;
+
+    // Einlesen der Crabfiles
+    let read_result = collect_crab_files(&path);
+    errors.extend(read_result.errors);
+
+    // parsen aller Dateien
+    for parsed in parse_files(&read_result.files) {
         records.extend(parsed.records);
         errors.extend(parsed.errors);
     }
 
-    let mut devices = vec![];
-    for record in &records {
-        match validate(record) {
+    // validieren aller Einträge
+    for validated in validate_records(&records) {
+        match validated {
             Ok(device) => devices.push(device),
-            Err(message) => errors.push(message),
+            Err(err) => errors.push(err),
         }
     }
 
     let (unique_devices, duplicates) = deduplicate(devices);
+    errors.extend(duplicates.into_iter().map(RuntimeError::from));
 
     DeviceEntry::print_header();
     for device in &unique_devices {
         println!("{}", device);
     }
 
-    for error in &errors {
-        eprintln!("An error occured : {}", error);
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
     }
-    for dup in &duplicates {
-        eprintln!("{}", dup);
-    }
+}
 
-    if !errors.is_empty() || !duplicates.is_empty() {
-        std::process::exit(1);
+fn main() -> ExitCode {
+    match run(&mut env::args_os()) {
+        Ok(()) => ExitCode::SUCCESS,
+
+        // Das Errorhandling ist hier zentralisiert.
+        // Beim Parsen der CLI-Argumente wird direkt retourniert, sodass alle Error-Einträge den gleichen Exitcode haben
+        // müssen. Wir sichern das trotzdem ab.
+        Err(errors) => {
+            let exit_codes: HashSet<u8> = errors
+                .iter()
+                .inspect(|err| eprintln!("{err}"))
+                .map(RuntimeError::exit_code)
+                .collect();
+
+            let mut exit_codes_iter = exit_codes.iter();
+
+            match (exit_codes_iter.next(), exit_codes_iter.next()) {
+                // Erwarteter Standardfall
+                (Some(exit_code), None) => ExitCode::from(*exit_code),
+                // Wenn das eintritt, dann ist etwas unerwartetes passiert.
+                (_, _) => {
+                    eprintln!(
+                        "Unexpected combination of errors. Please contact your local Rustafari: {:?}",
+                        exit_codes
+                    );
+                    ExitCode::from(3)
+                }
+            }
+        }
     }
 }

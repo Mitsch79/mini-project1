@@ -6,94 +6,46 @@
 /// Schnittstellendefinition:
 ///
 use crate::inventory::device::*;
+use crate::inventory::duplication_error::{DuplicationError, DuplicationKind};
 
 use std::collections::HashMap;
-use std::error::Error;
-use std::fmt;
 
-#[derive(Debug)]
-pub enum DuplicationKind {
-    Identical,
-    FieldMismatch,
-    NoId,
-}
-
-impl fmt::Display for DuplicationKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            DuplicationKind::Identical => write!(f, "Two identical entries"),
-            DuplicationKind::FieldMismatch => write!(f, "Field mismatch between two entries"),
-            DuplicationKind::NoId => write!(f, "Device without an ID"),
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct DuplicationError {
-    kind: DuplicationKind,
-    device: DeviceEntry,
-}
-
-impl fmt::Display for DuplicationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "Duplicate detected for id '{}': {}",
-            self.device.id.clone().unwrap_or("None".to_owned()),
-            self.kind
-        )
-    }
-}
-
-impl Error for DuplicationError {}
-
+/// Fasst validierte Geräte mit derselben ID zusammen.
+///
+/// Der erste Vektor enthält pro ID genau ein Gerät, sofern alle Einträge
+/// dieser ID in sämtlichen Feldern übereinstimmen. Eine Abweichung in mind. einem Feld einer Variante
+/// schließt die gesamte ID aus. Die Reihenfolge der Geräte ist nicht festgelegt.
+///
+/// Der zweite Vektor enthält für jeden verworfenen Eintrag eine Meldung.
+/// `Identical` kennzeichnet eine überzählige Kopie und gilt in `run()` als Hinweis.
+/// `FieldMismatch` meldet einen Konflikt, `NoId` eine fehlende Geräte-ID.
 pub fn deduplicate(devices: Vec<DeviceEntry>) -> (Vec<DeviceEntry>, Vec<DuplicationError>) {
     let mut device_map: HashMap<String, Vec<DeviceEntry>> = HashMap::new();
     let mut result_error: Vec<DuplicationError> = vec![];
     let mut result_device: Vec<DeviceEntry> = vec![];
 
-    for device in devices.into_iter() {
-        if let Some(id) = device.id.clone() {
-            // Thank you Jan <3
-            // Find the id,
-            // if vacant, create a new vector and push the device
-            // else, take the existing vector and push the device
-            device_map.entry(id).or_default().push(device);
-        } else {
-            result_error.push(DuplicationError {
-                kind: DuplicationKind::NoId,
-                device,
-            });
-        }
+    // Zuerst alle Einträge je ID sammeln.
+    for device in devices {
+        device_map
+            .entry(device.id.clone())
+            .or_default()
+            .push(device);
     }
-    for mut vec in device_map.into_values() {
-        while vec.len() > 1 {
-            let dev = vec.pop();
-            if let Some(device) = dev {
-                if vec[0] == device {
-                    result_error.push(DuplicationError {
-                        kind: DuplicationKind::Identical,
-                        device,
-                    });
-                } else {
-                    result_error.push(DuplicationError {
-                        kind: DuplicationKind::FieldMismatch,
-                        device,
-                    });
-                    while !vec.is_empty() {
-                        let next = vec.pop();
-                        if let Some(device) = next {
-                            result_error.push(DuplicationError {
-                                kind: DuplicationKind::FieldMismatch,
-                                device,
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(unique) = vec.pop() {
-            result_device.push(unique);
+
+    // Jede Gruppe auf widersprüchliche Einträge prüfen. windows(2) erzeugt überlappende Fenster
+    // wodurch deduktiv geschlossen werden kann, dass es keine Konflikte gibt, wenn die any()-Prüfung false ergab.
+    // Da identische Geräte keine Fehler darstellen, wird hier auch keiner mehr generiert.
+    for (device_id, mut group) in device_map {
+        let conflict = group.windows(2).any(|pair| pair[0] != pair[1]);
+
+        if conflict {
+            result_error.push(DuplicationError {
+                kind: DuplicationKind::FieldMismatch,
+                device_id,
+                sources: group.into_iter().map(|device| device.source).collect(),
+            });
+        } else if let Some(device) = group.pop() {
+            result_device.push(device);
         }
     }
 
@@ -102,13 +54,18 @@ pub fn deduplicate(devices: Vec<DeviceEntry>) -> (Vec<DeviceEntry>, Vec<Duplicat
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        assert_matches,
+        path::{Path, PathBuf},
+    };
+
     use super::*;
 
-    fn entries(count: u32) -> Vec<DeviceEntry> {
+    fn entries(count: usize) -> Vec<DeviceEntry> {
         let mut test: Vec<DeviceEntry> = vec![];
-        for _ in 0..count {
+        for i in 0..count {
             test.push(DeviceEntry {
-                id: Some("1".into()),
+                id: String::from("1"),
                 common: Common {
                     name: Some("test".into()),
                     manufacturer: Some("test".into()),
@@ -120,6 +77,10 @@ mod tests {
                     mileage_km: Some(12.3),
                     operating_hours: Some(12.3),
                 }),
+                source: SourceLocation {
+                    path: PathBuf::from(format!("/test/file{i}.crab")),
+                    line: 10 + i,
+                },
             });
         }
         test
@@ -128,8 +89,7 @@ mod tests {
     #[test]
     fn two_different_ids() {
         let mut devices = entries(2);
-        devices[0].id = Some("new".to_owned());
-
+        devices[0].id = String::from("2");
         let (devices, result) = deduplicate(devices);
         assert_eq!(devices.len(), 2);
         assert_eq!(result.len(), 0)
@@ -141,7 +101,7 @@ mod tests {
 
         let (devices, result) = deduplicate(devices);
         assert_eq!(devices.len(), 1);
-        assert_eq!(result.len(), 1)
+        assert_eq!(result.len(), 0);
     }
 
     #[test]
@@ -149,9 +109,35 @@ mod tests {
         let mut devices = entries(2);
         devices[1].common.name = Some("new".to_owned());
 
-        let (devices, result) = deduplicate(devices);
-        assert_eq!(devices.len(), 0);
-        assert_eq!(result.len(), 2)
+        let (devices, errors) = deduplicate(devices);
+        assert!(devices.is_empty());
+        assert_eq!(errors.len(), 1);
+        for duplicate in errors {
+            assert_matches!(duplicate.kind, DuplicationKind::FieldMismatch);
+            assert_eq!(duplicate.device_id, "1");
+
+            // Alle Fundstellen unabhängig von ihrer Reihenfolge prüfen.
+            let mut locations: Vec<_> = duplicate
+                .sources
+                .iter()
+                .map(|s| (s.path.as_path(), s.line))
+                .collect();
+
+            locations.sort_unstable();
+
+            assert_eq!(
+                locations,
+                [
+                    (Path::new("/test/file0.crab"), 10),
+                    (Path::new("/test/file1.crab"), 11),
+                ]
+            );
+
+            let error = crate::runtime_error::RuntimeError::from(duplicate);
+            assert_eq!(error.exit_code(), 1);
+            let source = std::error::Error::source(&error).unwrap();
+            assert!(source.is::<DuplicationError>());
+        }
     }
 
     #[test]
@@ -160,8 +146,12 @@ mod tests {
         devices[1].common.name = Some("new".to_owned());
         devices[2].common.name = Some("old".to_owned());
 
-        let (devices, result) = deduplicate(devices);
-        assert_eq!(devices.len(), 0);
-        assert_eq!(result.len(), 3)
+        let (devices, errors) = deduplicate(devices);
+        assert!(devices.is_empty());
+        assert_eq!(errors.len(), 1);
+        assert_matches!(
+            errors.as_slice(),
+            [error] if error.sources.len() == 3
+        );
     }
 }

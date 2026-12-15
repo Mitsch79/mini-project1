@@ -11,91 +11,25 @@
 // Schnittstellendefinition:
 //
 
-use std::env::args_os;
 use std::ffi::OsStr;
-use std::fmt::{Display, Formatter};
+
 use std::fs::File;
-use std::io::{BufRead, BufReader, Error, ErrorKind};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
+
+use crate::runtime_error::RuntimeError;
 
 #[derive(Default)]
 pub struct ReaderResult {
     pub files: Vec<CrabFile>,
-    pub errors: Vec<Error>,
+    pub errors: Vec<RuntimeError>,
 }
 pub struct CrabFile {
     pub path: PathBuf,
-    pub lines: Vec<String>,
-}
-
-#[derive(Debug)]
-pub enum ParseArgumentError {
-    MissingArgument,
-    TooManyArguments,
-    NotADirectory,
-    FilesystemError(Error),
-}
-
-impl Display for ParseArgumentError {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ParseArgumentError::MissingArgument => {
-                write!(f, "Missing directory argument")
-            }
-            ParseArgumentError::TooManyArguments => {
-                write!(f, "Too many arguments; expected exactly one directory path")
-            }
-            ParseArgumentError::NotADirectory => {
-                write!(f, "Path exists but is not a directory")
-            }
-            ParseArgumentError::FilesystemError(error) => {
-                write!(f, "Cannot access path: {}", error)
-            }
-        }
-    }
-}
-
-impl From<ParseArgumentError> for Error {
-    fn from(err: ParseArgumentError) -> Self {
-        match err {
-            ParseArgumentError::MissingArgument | ParseArgumentError::TooManyArguments => {
-                Error::new(ErrorKind::InvalidInput, err.to_string())
-            }
-            ParseArgumentError::NotADirectory => {
-                Error::new(ErrorKind::InvalidInput, err.to_string())
-            }
-            ParseArgumentError::FilesystemError(error) => error,
-        }
-    }
-}
-
-pub fn parse_arguments() -> Result<PathBuf, ParseArgumentError> {
-    let args: Vec<_> = args_os().skip(1).collect();
-
-    if args.is_empty() {
-        return Err(ParseArgumentError::MissingArgument);
-    }
-    if args.len() > 1 {
-        return Err(ParseArgumentError::TooManyArguments);
-    }
-    let path_os = args.into_iter().next().unwrap();
-    let path = PathBuf::from(&path_os);
-
-    match fs::metadata(&path) {
-        Ok(metadata) => {
-            if !metadata.is_dir() {
-                return Err(ParseArgumentError::NotADirectory);
-            }
-        }
-        Err(error) => {
-            return Err(ParseArgumentError::FilesystemError(error));
-        }
-    }
-    match fs::read_dir(&path) {
-        Ok(_) => Ok(path),
-        Err(error) => Err(ParseArgumentError::FilesystemError(error)),
-    }
+    // Wir brauchen hier ggfs. alle Ergebnisse. Die alte Variante hätte beim ersten Fehler
+    // abgebrochen und das ganze File verworfen.
+    pub lines: Vec<io::Result<String>>,
 }
 
 pub fn collect_crab_files(path: &Path) -> ReaderResult {
@@ -103,10 +37,10 @@ pub fn collect_crab_files(path: &Path) -> ReaderResult {
     collect_recursive(path, &mut result);
 
     if result.files.is_empty() && result.errors.is_empty() {
-        result.errors.push(io::Error::new(
+        result.errors.push(RuntimeError::from(io::Error::new(
             io::ErrorKind::NotFound,
             format!("No .crab files found in {}", path.display()),
-        ))
+        )))
     }
     result
 }
@@ -115,7 +49,7 @@ fn collect_recursive(path: &Path, result: &mut ReaderResult) {
     let entries = match fs::read_dir(path) {
         Ok(entries) => entries,
         Err(error) => {
-            result.errors.push(error);
+            result.errors.push(RuntimeError::from(error));
             return;
         }
     };
@@ -123,7 +57,7 @@ fn collect_recursive(path: &Path, result: &mut ReaderResult) {
         let dir_entry = match entry {
             Ok(dir_entry) => dir_entry,
             Err(error) => {
-                result.errors.push(error);
+                result.errors.push(RuntimeError::from(error));
                 continue;
             }
         };
@@ -132,7 +66,7 @@ fn collect_recursive(path: &Path, result: &mut ReaderResult) {
         let file_type = match dir_entry.file_type() {
             Ok(file_type) => file_type,
             Err(error) => {
-                result.errors.push(error);
+                result.errors.push(RuntimeError::from(error));
                 continue;
             }
         };
@@ -145,10 +79,10 @@ fn collect_recursive(path: &Path, result: &mut ReaderResult) {
                     result.files.push(CrabFile { path, lines });
                 }
                 Err(error) => {
-                    result.errors.push(io::Error::new(
+                    result.errors.push(RuntimeError::from(io::Error::new(
                         error.kind(),
                         format!("{}: {}", path.display(), error),
-                    ));
+                    )));
                 }
             }
         }
@@ -159,13 +93,14 @@ fn is_crab_file(path: &Path) -> bool {
     path.extension() == Some(OsStr::new("crab"))
 }
 
-pub fn read_crab_file(path: &Path) -> io::Result<Vec<String>> {
+pub fn read_crab_file(path: &Path) -> io::Result<Vec<io::Result<String>>> {
     let file = File::open(path)?;
     let reader = BufReader::new(file);
-    read_lines(reader)
+
+    Ok(read_lines(reader))
 }
 
-fn read_lines(reader: impl BufRead) -> io::Result<Vec<String>> {
+fn read_lines(reader: impl BufRead) -> Vec<io::Result<String>> {
     reader.lines().collect()
 }
 
@@ -282,7 +217,10 @@ mod tests {
 
         assert!(result.files.is_empty());
         assert_eq!(result.errors.len(), 1);
-        assert_eq!(result.errors[0].kind(), io::ErrorKind::NotFound);
+        assert!(matches!(
+            &result.errors[0],
+            RuntimeError::Io(err) if err.kind() == io::ErrorKind::NotFound
+        ));
 
         fs::remove_dir_all(&test_dir)?;
 
@@ -293,8 +231,19 @@ mod tests {
     fn test_read_lines() -> io::Result<()> {
         let input = "CRAB 1\nBEGIN DEVICE \"dr-001\"\nEND DEVICE\n";
 
-        let lines = read_lines(input.as_bytes())?;
+        let results: Vec<Result<String, io::Error>> = read_lines(input.as_bytes());
 
+        let mut lines = Vec::new();
+        let mut errors = Vec::new();
+
+        for result in results {
+            match result {
+                Ok(line) => lines.push(line),
+                Err(error) => errors.push(error),
+            }
+        }
+
+        assert_eq!(errors.len(), 0);
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0], "CRAB 1");
         assert_eq!(lines[1], "BEGIN DEVICE \"dr-001\"");
@@ -304,12 +253,37 @@ mod tests {
     }
     #[test]
     fn test_invalid_utf8() {
-        let input = [0xFF, 0xFE];
+        let input = [0xFF, b'\n', 0xFE];
 
-        let result = read_lines(input.as_slice());
+        let results = read_lines(input.as_slice());
 
-        assert!(result.is_err());
+        let mut lines = Vec::new();
+        let mut errors = Vec::new();
+
+        for result in results {
+            match result {
+                Ok(line) => lines.push(line),
+                Err(error) => errors.push(error),
+            }
+        }
+
+        assert_eq!(errors.len(), 2);
+        assert_eq!(lines.len(), 0);
     }
 
-    // Tests for parse_arguments()
+    #[test]
+    fn test_invalid_utf8_preserves_neighboring_lines() {
+        // Das einzelne Byte 0xF6 in "Möwe" ist kein gültiges UTF-8.
+        let input = b"COMMON\r\nname = \"M\xF6we\"\nmanufacturer = \"FERROS Demo\"";
+
+        let lines = read_lines(input.as_slice());
+
+        let [Ok(before), Err(error), Ok(after)] = lines.as_slice() else {
+            panic!("Erwartet: Ok, Err, Ok. Erhalten: {lines:?}");
+        };
+
+        assert_eq!(before, "COMMON");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(after, "manufacturer = \"FERROS Demo\"");
+    }
 }

@@ -32,8 +32,12 @@ impl StateMachine {
     }
 
     /// Feeds one line. Returns the error as a string if the line is refused.
-    pub fn feed_me(&mut self, line_no: usize, raw: &str) -> Result<(), String> {
-        let line = classify(raw);
+    pub fn feed_me(
+        &mut self,
+        line_no: usize,
+        raw: Result<&str, &std::io::Error>,
+    ) -> Result<(), String> {
+        let line = raw.map_err(|error| error.to_string()).and_then(classify);
         if matches!(line, Ok(Line::Blank | Line::Comment)) {
             return Ok(());
         }

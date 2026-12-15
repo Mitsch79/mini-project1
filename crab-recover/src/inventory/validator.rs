@@ -2,20 +2,24 @@ use std::collections::HashMap;
 
 use crate::crab::syntax::{Field, Record, Section, Value};
 use crate::inventory::device::{
-    Common, DeviceEntry, DeviceStatus, DeviceType, DriveType, Drone, Rover,
+    Common, DeviceEntry, DeviceStatus, DeviceType, DriveType, Drone, Rover, SourceLocation,
 };
+use crate::inventory::validation_error::{Failure, ValidationError};
+use crate::runtime_error::RuntimeError;
 
-type Failure = (usize, String);
+pub fn validate_records(records: &[Record]) -> Vec<Result<DeviceEntry, RuntimeError>> {
+    records.iter().map(validate).collect()
+}
 
-pub fn validate(record: &Record) -> Result<DeviceEntry, String> {
-    check(record).map_err(|(line, msg)| {
-        format!(
-            "{}:{}: rejected device {:?}: {}",
-            record.path.display(),
+pub fn validate(record: &Record) -> Result<DeviceEntry, RuntimeError> {
+    check(record).map_err(|(line, message)| {
+        ValidationError {
+            path: record.path.clone(),
             line,
-            record.id,
-            msg
-        )
+            device_id: record.id.clone(),
+            message,
+        }
+        .into()
     })
 }
 
@@ -73,7 +77,7 @@ fn check(record: &Record) -> Result<DeviceEntry, Failure> {
     };
 
     Ok(DeviceEntry {
-        id: Some(record.id.clone()),
+        id: record.id.clone(),
         common: Common {
             name: Some(c.text("name", &[])?),
             manufacturer: Some(c.text("manufacturer", &[])?),
@@ -81,6 +85,10 @@ fn check(record: &Record) -> Result<DeviceEntry, Failure> {
             status,
         },
         device,
+        source: SourceLocation {
+            path: record.path.clone(),
+            line: record.line,
+        },
     })
 }
 
@@ -241,7 +249,13 @@ mod tests {
     }
 
     fn rejected(record: Record) -> String {
-        validate(&record).expect_err("record should be rejected")
+        let error = validate(&record).expect_err("record should be rejected");
+        std::assert_matches!(
+            &error,
+            RuntimeError::Validation(ValidationError { path, device_id, .. })
+                if path == &record.path && device_id == &record.id
+        );
+        error.to_string()
     }
 
     #[test]
