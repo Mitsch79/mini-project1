@@ -20,6 +20,8 @@ enum State {
     Skipping,
     // Nach END EXPORT sind nur noch Leerzeilen und Kommentare erlaubt.
     End,
+    // Die Datei wurde wegen eines ungültigen Headers verworfen.
+    RejectedFile,
 }
 
 // Ein Schritt liefert den Folgezustand und das Ergebnis für die aktuelle Zeile.
@@ -40,6 +42,12 @@ impl StateMachine {
             current: State::Init,
             records: vec![],
         }
+    }
+
+    // Ermöglicht es zur erkennen, ob eine Datei wegen ungültigem Headers abgelehnt wurde.
+    // Damit kann die Verarbeitung frühzeitig auf den Zustand reagieren und ggfs. abbrechen.
+    pub fn file_rejected(&self) -> bool {
+        matches!(self.current, State::RejectedFile)
     }
 
     /// Verarbeitet eine Zeile und gibt eine mögliche Fehlermeldung an den Parser zurück.
@@ -63,7 +71,7 @@ impl StateMachine {
                 // Erst eine gültige Kopfzeile gibt die Verarbeitung von Datensätzen frei. (CRAB 1)
                 // Auf den Header folgt entsprechend ein Geräteblock/File
                 Ok(Line::Header) => (State::File, Ok(())),
-                _ => (State::Init, Err("CRAB file is invalid".into())),
+                _ => (State::RejectedFile, Err("CRAB file is invalid".into())),
             },
             State::File => match line {
                 // Wenn wir eine BEGIN-Zeile haben, muss die den Typen und die ID in Anführungszeichen beinhalten.
@@ -90,6 +98,8 @@ impl StateMachine {
                 _ => (State::Skipping, Ok(())),
             },
             State::End => (State::End, Err("content after END EXPORT".into())),
+            // Einmal abgewiesene Dateien, bleiben für jede weitere Zeile abgewiesen.
+            State::RejectedFile => (State::RejectedFile, Ok(())),
         };
 
         self.current = next;
@@ -111,9 +121,10 @@ impl StateMachine {
                 let (_, outcome) = reject(&record, "record is not closed");
                 vec![outcome.unwrap_err(), err_msg.to_string()]
             }
-            // Eine leere oder erfolgreich bis zum Ende gelesene Datei
-            // wirft keinen Fehler.
-            State::Init | State::End => vec![],
+            // Die Datei enthielt überhaupt keinen Header.
+            State::Init => vec!["missing CRAB 1 header".into()],
+            // Die Datei wurde bereits abgelehnt oder regulär beendet.
+            State::RejectedFile | State::End => vec![],
         }
     }
 

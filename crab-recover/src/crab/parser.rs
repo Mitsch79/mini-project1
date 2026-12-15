@@ -40,11 +40,15 @@ pub fn parse(file: &CrabFile) -> ParseResult {
         // Parsen der Struktur per Statemachine
         if let Err(message) = machine.feed_me(line_no, line.as_deref()) {
             errors.push(parser_error(line_no, message));
+
+            if machine.file_rejected() {
+                break;
+            }
         }
     }
 
     for message in machine.finish() {
-        errors.push(parser_error(file.lines.len(), message));
+        errors.push(parser_error(file.lines.len().max(1), message));
     }
 
     ParseResult {
@@ -56,6 +60,7 @@ pub fn parse(file: &CrabFile) -> ParseResult {
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::path::PathBuf;
 
     use super::*;
     use crate::crab::syntax::{Field, Value};
@@ -127,6 +132,17 @@ END EXPORT
         );
         assert_eq!(field(1, 1).value, Value::Int("6000".into()));
         assert_eq!(field(1, 2).value, Value::Decimal("42.5".into()));
+    }
+
+    #[test]
+    fn fail_on_invalid_first_line() {
+        let invalid_file = format!("CRAB 0\n{GOOD}");
+        let result = parse(&crab_file(&invalid_file));
+        assert_eq!(result.errors.len(), 1);
+        assert_eq!(result.errors[0].line, 1);
+        assert_eq!(result.errors[0].message, "CRAB file is invalid");
+
+        assert!(result.records.is_empty());
     }
 
     #[test]
