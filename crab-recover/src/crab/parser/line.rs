@@ -83,87 +83,134 @@ fn to_value(raw: &str) -> Result<Value, String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn classifies_structure_lines() {
-        assert_eq!(classify("  \t"), Ok(Line::Blank));
-        assert_eq!(classify("  ; note"), Ok(Line::Comment));
-        assert_eq!(classify("CRAB 1  "), Ok(Line::Header));
-        assert_eq!(classify("END EXPORT"), Ok(Line::EndExport));
-        assert_eq!(
-            classify("BEGIN DEVICE \"dr-001\""),
-            Ok(Line::Begin {
-                kind: "DEVICE".into(),
-                id: "dr-001".into()
-            })
-        );
-        assert_eq!(
-            classify("END DEVICE"),
-            Ok(Line::End {
-                kind: "DEVICE".into()
-            })
-        );
-        assert_eq!(classify("  COMMON"), Ok(Line::Section("COMMON".into())));
+    fn field(name: &str, value: Value) -> Line {
+        Line::Field {
+            name: name.into(),
+            value,
+        }
     }
 
     #[test]
+    fn classifies_structure_lines() {
+        let cases = [
+            ("  \t", Line::Blank),
+            ("  ; note", Line::Comment),
+            ("CRAB 1  ", Line::Header),
+            ("END EXPORT", Line::EndExport),
+            (
+                r#"BEGIN DEVICE "dr-001""#,
+                Line::Begin {
+                    kind: "DEVICE".into(),
+                    id: "dr-001".into(),
+                },
+            ),
+            (
+                "END DEVICE",
+                Line::End {
+                    kind: "DEVICE".into(),
+                },
+            ),
+            ("  COMMON", Line::Section("COMMON".into())),
+        ];
+
+        for (input, expected) in cases {
+            assert_eq!(classify(input), Ok(expected), "Eingabe: {input:?}");
+        }
+    }
+
+    #[test]
+    // Das sind Values, die nach Spezifikation zulässig sind
     fn classifies_fields_with_typed_values() {
-        let field = |name: &str, value: Value| {
-            Ok(Line::Field {
-                name: name.into(),
-                value,
-            })
-        };
-        assert_eq!(
-            classify("    name = \" Northwind \""),
-            field("name", Value::Str(" Northwind ".into()))
-        );
-        assert_eq!(
-            classify("mah=6000"),
-            field("mah", Value::Int("6000".into()))
-        );
-        assert_eq!(
-            classify("hours = 42.5"),
-            field("hours", Value::Decimal("42.5".into()))
-        );
+        let cases = [
+            (
+                r#"    name = " Northwind ""#,
+                field("name", Value::Str(" Northwind ".into())),
+            ),
+            ("mah=6000", field("mah", Value::Int("6000".into()))),
+            (
+                "hours = 42.5",
+                field("hours", Value::Decimal("42.5".into())),
+            ),
+            (
+                "hours = -42.5",
+                field("hours", Value::Decimal("-42.5".into())),
+            ),
+            ("hours = -42", field("hours", Value::Int("-42".into()))),
+            (
+                "hours = -0.00",
+                field("hours", Value::Decimal("-0.00".into())),
+            ),
+            (r#"hours = "42""#, field("hours", Value::Str("42".into()))),
+            ("hours = 0042", field("hours", Value::Int("0042".into()))),
+            (
+                "hours = 0042.5",
+                field("hours", Value::Decimal("0042.5".into())),
+            ),
+        ];
+
+        for (input, expected) in cases {
+            assert_eq!(classify(input), Ok(expected), "Eingabe: {input:?}");
+        }
+    }
+
+    #[test]
+    // Das sind Values, die nach Spezifikation nicht zulässig sind.
+    // Der Parser muss die aber erstmal durchreichen, weil der Validator die prüfen muss.
+    // Die Testfälle können wir dann im Validator gegenprüfen.
+    fn classifies_fields_with_invalid_number_format() {
+        let cases = [
+            ".5", "+42", "1e3", "42.", "42.5.6", "--42", "-", "NaN", "Infinity", "", " ",
+        ];
+
+        for input in cases {
+            let input = format!("value = {input}");
+            println!("{:?}", classify(&input));
+            assert!(!classify(&input).is_err());
+        }
     }
 
     #[test]
     fn rejects_malformed_lines() {
-        assert!(classify("BEGIN DEVICE").is_err());
-        assert!(classify("BEGIN DEVICE dr-001").is_err());
-        assert!(classify("two words").is_err());
+        let cases = ["BEGIN DEVICE", "BEGIN DEVICE dr-001", "two words"];
+
+        for input in cases {
+            assert!(classify(input).is_err(), "Eingabe: {input:?}");
+        }
     }
 
     #[test]
     fn decodes_doubled_quotes() {
-        let value = |line: &str| match classify(line) {
-            Ok(Line::Field { value, .. }) => value,
-            other => panic!("expected a field, got {other:?}"),
-        };
-        assert_eq!(
-            value(r#"title = "The ""Blue"" Edition""#),
-            Value::Str(r#"The "Blue" Edition"#.into())
-        );
-        assert_eq!(
-            value(r#"t = """Quoted""""#),
-            Value::Str(r#""Quoted""#.into())
-        );
-        assert_eq!(value(r#"t = """""#), Value::Str(r#"""#.into()));
-        assert_eq!(value(r#"t = """#), Value::Str("".into()));
+        let cases = [
+            (
+                r#"title = "The ""Blue"" Edition""#,
+                field("title", Value::Str(r#"The "Blue" Edition"#.into())),
+            ),
+            (
+                r#"t = """Quoted""""#,
+                field("t", Value::Str(r#""Quoted""#.into())),
+            ),
+            (r#"t = """""#, field("t", Value::Str(r#"""#.into()))),
+            (r#"t = """#, field("t", Value::Str("".into()))),
+            (
+                r#"BEGIN DEVICE "id""1""#,
+                Line::Begin {
+                    kind: "DEVICE".into(),
+                    id: r#"id"1"#.into(),
+                },
+            ),
+        ];
 
-        assert_eq!(
-            classify(r#"BEGIN DEVICE "id""1""#),
-            Ok(Line::Begin {
-                kind: "DEVICE".into(),
-                id: r#"id"1"#.into()
-            })
-        );
+        for (input, expected) in cases {
+            assert_eq!(classify(input), Ok(expected), "Eingabe: {input:?}");
+        }
     }
 
     #[test]
     fn rejects_lone_quotes() {
-        assert!(classify(r#"t = "bad"quote""#).is_err());
-        assert!(classify(r#"t = """"#).is_err());
-        assert!(classify(r#"BEGIN DEVICE "a"b""#).is_err());
+        let cases = [r#"t = "bad"quote""#, r#"t = """"#, r#"BEGIN DEVICE "a"b""#];
+
+        for input in cases {
+            assert!(classify(input).is_err(), "Eingabe: {input:?}");
+        }
     }
 }

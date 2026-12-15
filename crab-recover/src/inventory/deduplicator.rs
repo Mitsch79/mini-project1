@@ -18,7 +18,6 @@ use std::collections::HashMap;
 ///
 /// Der zweite Vektor enthält für jeden verworfenen Eintrag eine Meldung.
 /// `Identical` kennzeichnet eine überzählige Kopie und gilt in `run()` als Hinweis.
-/// `FieldMismatch` meldet einen Konflikt, `NoId` eine fehlende Geräte-ID.
 pub fn deduplicate(devices: Vec<DeviceEntry>) -> (Vec<DeviceEntry>, Vec<DuplicationError>) {
     let mut device_map: HashMap<String, Vec<DeviceEntry>> = HashMap::new();
     let mut result_error: Vec<DuplicationError> = vec![];
@@ -132,11 +131,6 @@ mod tests {
                     (Path::new("/test/file1.crab"), 11),
                 ]
             );
-
-            let error = crate::runtime_error::RuntimeError::from(duplicate);
-            assert_eq!(error.exit_code(), 1);
-            let source = std::error::Error::source(&error).unwrap();
-            assert!(source.is::<DuplicationError>());
         }
     }
 

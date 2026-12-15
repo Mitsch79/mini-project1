@@ -5,21 +5,17 @@ use crate::inventory::device::{
     Common, DeviceEntry, DeviceStatus, DeviceType, DriveType, Drone, Rover, SourceLocation,
 };
 use crate::inventory::validation_error::{Failure, ValidationError};
-use crate::runtime_error::RuntimeError;
 
-pub fn validate_records(records: &[Record]) -> Vec<Result<DeviceEntry, RuntimeError>> {
+pub fn validate_records(records: &[Record]) -> Vec<Result<DeviceEntry, ValidationError>> {
     records.iter().map(validate).collect()
 }
 
-pub fn validate(record: &Record) -> Result<DeviceEntry, RuntimeError> {
-    check(record).map_err(|(line, message)| {
-        ValidationError {
-            path: record.path.clone(),
-            line,
-            device_id: record.id.clone(),
-            message,
-        }
-        .into()
+pub fn validate(record: &Record) -> Result<DeviceEntry, ValidationError> {
+    check(record).map_err(|(line, message)| ValidationError {
+        path: record.path.clone(),
+        line,
+        device_id: record.id.clone(),
+        message,
     })
 }
 
@@ -250,11 +246,8 @@ mod tests {
 
     fn rejected(record: Record) -> String {
         let error = validate(&record).expect_err("record should be rejected");
-        std::assert_matches!(
-            &error,
-            RuntimeError::Validation(ValidationError { path, device_id, .. })
-                if path == &record.path && device_id == &record.id
-        );
+        assert_eq!(error.path, record.path);
+        assert_eq!(error.device_id, record.id);
         error.to_string()
     }
 

@@ -1,7 +1,6 @@
 use crate::crab::parser_error::ParserError;
 use crate::crab::reader::CrabFile;
 use crate::crab::syntax::Record;
-use crate::runtime_error::RuntimeError;
 
 mod fsm;
 mod line;
@@ -9,9 +8,10 @@ mod line;
 #[derive(Debug, Default)]
 pub struct ParseResult {
     pub records: Vec<Record>,
-    pub errors: Vec<RuntimeError>,
+    pub errors: Vec<ParserError>,
 }
 
+// Parst einen Vector von Files und gibt die Results als Vector zurück
 pub fn parse_files(files: &Vec<CrabFile>) -> Vec<ParseResult> {
     let mut result: Vec<ParseResult> = vec![];
 
@@ -27,6 +27,7 @@ pub fn parse(file: &CrabFile) -> ParseResult {
     let mut machine = fsm::StateMachine::new(file.path.clone());
     let mut errors = Vec::new();
 
+    // Closure zur Erstellung der ParserError
     let parser_error = |line, message| ParserError {
         path: file.path.clone(),
         line,
@@ -36,13 +37,14 @@ pub fn parse(file: &CrabFile) -> ParseResult {
     for (index, line) in file.lines.iter().enumerate() {
         let line_no = index + 1;
 
+        // Parsen der Struktur per Statemachine
         if let Err(message) = machine.feed_me(line_no, line.as_deref()) {
-            errors.push(parser_error(line_no, message).into());
+            errors.push(parser_error(line_no, message));
         }
     }
 
     for message in machine.finish() {
-        errors.push(parser_error(file.lines.len(), message).into());
+        errors.push(parser_error(file.lines.len(), message));
     }
 
     ParseResult {
@@ -145,9 +147,6 @@ END EXPORT
 
     #[test]
     fn diagnostics_locate_the_problem() {
-        // Der Test hat vorher im Wesentlichen zwei gleiche Aufrufe mit unterschiedlichen Parametern
-        // durchgeführt. Durch die Strukturierung im RuntimeError kann das jetzt übersichtlich
-        // parameterisiert werden.
         // cases: Dateiinhalt, erwartete Zeile mit Fehler, erwartete Fehlermeldung
         let cases = [
             ("CRAB 2\n", 1, "CRAB file is invalid"),
@@ -164,7 +163,7 @@ END EXPORT
 
             assert!(result.records.is_empty());
 
-            let [RuntimeError::Parser(error)] = result.errors.as_slice() else {
+            let [error] = result.errors.as_slice() else {
                 panic!("Expected exactly one parser error, got {:?}", result.errors);
             };
 
@@ -181,7 +180,7 @@ END EXPORT
         let result = parse(&crab_file(text));
         assert_matches!(
             result.errors.as_slice(),
-            [RuntimeError::Parser(ParserError { path, line: 4, message })]
+            [ParserError { path, line: 4, message }]
                 if path == std::path::Path::new("export/a.crab")
                 && message == "rejected record \"e-1\": record is not closed"
         );
@@ -204,7 +203,7 @@ END EXPORT
         assert_eq!(ids(&result), ["x"]);
         assert_matches!(
             result.errors.as_slice(),
-            [RuntimeError::Parser(ParserError { path, line: 5, message })]
+            [ParserError { path, line: 5, message }]
                 if path == std::path::Path::new("export/a.crab")
                 && message == "missing END EXPORT"
         );
@@ -221,8 +220,8 @@ END EXPORT
         assert_matches!(
             result.errors.as_slice(),
             [
-                RuntimeError::Parser(ParserError { path: p1, line: 7, message: m1 }),
-                RuntimeError::Parser(ParserError { path: p2, line: 7, message: m2 }),
+                ParserError { path: p1, line: 7, message: m1 },
+                ParserError { path: p2, line: 7, message: m2 },
             ] if p1 == &file.path
                 && p2 == &file.path
                 && m1 == r#"rejected record "y": record is not closed"#
@@ -242,8 +241,8 @@ END EXPORT
         assert_matches!(
             result.errors.as_slice(),
             [
-                RuntimeError::Parser(ParserError { path: p1, line: 7, message: m1 }),
-                RuntimeError::Parser(ParserError { path: p2, line: 8, message: m2 }),
+                ParserError { path: p1, line: 7, message: m1 },
+                ParserError { path: p2, line: 8, message: m2 },
             ] if p1 == &file.path
                 && p2 == &file.path
                 && m1 == r#"rejected record "y": expected END DEVICE, found END ENTRY"#
@@ -268,7 +267,7 @@ END EXPORT
         for (error, expected_line) in result.errors.iter().zip(9..=12) {
             assert_matches!(
                 error,
-                RuntimeError::Parser(ParserError { path, line, message })
+                ParserError { path, line, message }
                     if path == &file.path
                         && *line == expected_line
                         && message == "content after END EXPORT"
@@ -286,7 +285,7 @@ END EXPORT
 
         assert_matches!(
             result.errors.as_slice(),
-            [RuntimeError::Parser(ParserError { path, line: 4, message })]
+            [ParserError { path, line: 4, message }]
                 if path == &file.path
                     && message == r#"rejected record "y": record is not closed"#
         );

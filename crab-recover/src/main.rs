@@ -74,6 +74,7 @@ fn run(args: &mut ArgsOs) -> Result<(), Vec<RuntimeError>> {
     }
 }
 
+// Hier erfolgt die Ausgabe der gesammelten Fehler und die Rückgabe des finalen Exitcodes.
 fn handle_errors(errors: &Vec<RuntimeError>) -> ExitCode {
     let exit_codes: HashSet<u8> = errors
         .iter()

@@ -18,12 +18,10 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use crate::runtime_error::RuntimeError;
-
 #[derive(Default)]
 pub struct ReaderResult {
     pub files: Vec<CrabFile>,
-    pub errors: Vec<RuntimeError>,
+    pub errors: Vec<io::Error>,
 }
 pub struct CrabFile {
     pub path: PathBuf,
@@ -37,10 +35,10 @@ pub fn collect_crab_files(path: &Path) -> ReaderResult {
     collect_recursive(path, &mut result);
 
     if result.files.is_empty() && result.errors.is_empty() {
-        result.errors.push(RuntimeError::from(io::Error::new(
+        result.errors.push(io::Error::new(
             io::ErrorKind::NotFound,
             format!("No .crab files found in {}", path.display()),
-        )))
+        ));
     }
     result
 }
@@ -49,7 +47,7 @@ fn collect_recursive(path: &Path, result: &mut ReaderResult) {
     let entries = match fs::read_dir(path) {
         Ok(entries) => entries,
         Err(error) => {
-            result.errors.push(RuntimeError::from(error));
+            result.errors.push(error);
             return;
         }
     };
@@ -57,7 +55,7 @@ fn collect_recursive(path: &Path, result: &mut ReaderResult) {
         let dir_entry = match entry {
             Ok(dir_entry) => dir_entry,
             Err(error) => {
-                result.errors.push(RuntimeError::from(error));
+                result.errors.push(error);
                 continue;
             }
         };
@@ -66,7 +64,7 @@ fn collect_recursive(path: &Path, result: &mut ReaderResult) {
         let file_type = match dir_entry.file_type() {
             Ok(file_type) => file_type,
             Err(error) => {
-                result.errors.push(RuntimeError::from(error));
+                result.errors.push(error);
                 continue;
             }
         };
@@ -79,10 +77,10 @@ fn collect_recursive(path: &Path, result: &mut ReaderResult) {
                     result.files.push(CrabFile { path, lines });
                 }
                 Err(error) => {
-                    result.errors.push(RuntimeError::from(io::Error::new(
+                    result.errors.push(io::Error::new(
                         error.kind(),
                         format!("{}: {}", path.display(), error),
-                    )));
+                    ));
                 }
             }
         }
@@ -217,10 +215,7 @@ mod tests {
 
         assert!(result.files.is_empty());
         assert_eq!(result.errors.len(), 1);
-        assert!(matches!(
-            &result.errors[0],
-            RuntimeError::Io(err) if err.kind() == io::ErrorKind::NotFound
-        ));
+        assert_eq!(result.errors[0].kind(), io::ErrorKind::NotFound);
 
         fs::remove_dir_all(&test_dir)?;
 
