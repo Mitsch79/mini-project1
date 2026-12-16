@@ -1,6 +1,7 @@
 //! Zerlegt einzelne CRAB-Zeilen in ihre Bestandteile. Die Statemachine
 //! prüft anschließend, ob die Zeile an dieser Stelle der Datei zulässig ist.
 
+pub use super::line_error::LineError;
 use crate::crab::syntax::Value;
 
 /// Zeilentyp mit den aus der Zeile gelesenen Angaben.
@@ -16,66 +17,92 @@ pub enum Line {
     Field { name: String, value: Value },
 }
 
-/// Bestimmt den Zeilentyp und meldet Fehler beim Zerlegen der Zeile.
-pub fn classify(raw: &str) -> Result<Line, String> {
-    // BufRead::lines hat reguläre LF- und CRLF-Zeilenenden
-    // bereits entfernt. Jedes verbleibende CR ist ungültig.
-    if raw.contains('\r') {
+// Prüft auf alleinstehendes CR in der aktuellen Zeile und
+// gibt ggfs. einen Error zurück.
+fn check_cr(text: &str) -> Result<&str, String> {
+    if text.contains('\r') {
         return Err("bare CR is not allowed".into());
     }
 
-    // Nur Leerzeichen und Tabulatoren am Zeilenrand entfernen.
-    // Leerzeichen innerhalb der Anführungszeichen gehören zum Inhalt.
-    let text = raw.trim_matches([' ', '\t']);
+    Ok(text)
+}
 
+// Prüft den BEGIN-Block
+fn parse_begin(rest: &str) -> Result<Line, String> {
+    let (kind, id) = rest
+        .split_once(' ')
+        .ok_or_else(|| format!("expected BEGIN <TYPE> <id>, found BEGIN {rest}"))?;
+
+    // Hier prüfen wir auf paarige und umgebende Anführungszeichen und auf
+    // nicht zulässige Tabs
+    let id = parse_quoted_string(id).map_err(|error| format!("invalid record ID: {error}"))?;
+
+    Ok(Line::Begin {
+        kind: kind.to_owned(),
+        id,
+    })
+}
+
+// Hier wird die Syntax der übrigen Zeilen geprüft.
+fn parse_other(text: &str) -> Result<Line, String> {
+    // Leerzeilen
     if text.is_empty() {
         return Ok(Line::Blank);
     }
-    // Ein Semikolon leitet einen Kommentar ein.
-    // Nach dem Entfernen der (optionalen) Leerzeichen am Zeilenanfang, muss das Semikolon
-    // das erste Zeichen des Strings sein.
+
+    // Kommentare
     if text.starts_with(';') {
         return Ok(Line::Comment);
     }
-    // Die Literale für die einzelnen Segmente sind hier hardcodiert.
-    // Das passt erstmal.
+
+    // Dateiheader
     if text == "CRAB 1" {
-        // Der Parser unterstützt Version 1 des CRAB-Formats.
         return Ok(Line::Header);
     }
+
+    // Dateiende
     if text == "END EXPORT" {
         return Ok(Line::EndExport);
     }
-    if let Some(rest) = text.strip_prefix("BEGIN ") {
-        // Nur den Typ abtrennen. Die ID in Anführungszeichen darf Leerzeichen enthalten.
-        let (kind, id) = rest
-            .split_once(' ')
-            .ok_or_else(|| format!("expected BEGIN <TYPE> <id>, found {text}"))?;
-        let id = parse_quoted_string(id).map_err(|error| format!("invalid record ID: {error}"))?;
-        return Ok(Line::Begin {
-            kind: kind.to_owned(),
-            id,
-        });
-    }
+
+    // Datensatzende
     if let Some(kind) = text.strip_prefix("END ") {
         return Ok(Line::End {
             kind: kind.to_owned(),
         });
     }
-    // Nur das erste Gleichheitszeichen trennt Feldname und Wert.
-    // Weitere Gleichheitszeichen können Teil eines Strings sein.
+
+    // Feld und Wert
     if let Some((name, value)) = text.split_once('=') {
         return Ok(Line::Field {
             name: name.trim_matches([' ', '\t']).to_owned(),
             value: to_value(value.trim_matches([' ', '\t']))?,
         });
     }
-    // Als Abschnittsname kommt nur ein einzelnes Wort infrage.
-    // Welche Abschnitte ein Gerät haben darf, prüft der Validator.
+
+    // Abschnittsname
     if text.contains([' ', '\t']) {
         return Err(format!("expected a section name, found {text}"));
     }
+
     Ok(Line::Section(text.to_owned()))
+}
+
+/// Bestimmt den Zeilentyp und meldet Fehler beim Zerlegen der Zeile.
+pub fn classify(raw: &str) -> Result<Line, LineError> {
+    let text = raw.trim_matches([' ', '\t']);
+
+    // Wir unterscheiden erstmal die Zeilenfehler in Fehler im BEGIN-Teil
+    // und den Rest. Perspektivisch könne wir dadurch spezifischer reagieren.
+    match text.strip_prefix("BEGIN ") {
+        Some(rest) => check_cr(rest)
+            .and_then(parse_begin)
+            .map_err(LineError::InvalidBegin),
+
+        None => check_cr(text)
+            .and_then(parse_other)
+            .map_err(LineError::Other),
+    }
 }
 
 /// Entfernt die äußeren Anführungszeichen und decodiert doppelte
@@ -211,33 +238,35 @@ mod tests {
     fn classifies_fields_with_invalid_number_format() {
         // Auch Schreibweisen, die Rust als f64 akzeptiert, können in CRAB ungültig sein.
         let cases = [
-            ("-.5", Err(format!("invalid number \"-.5\""))), // Fehlender Ganzzahlanteil bei negativer Zahl
-            (".5", Err(format!("invalid number \".5\""))), // Fehlender Ganzzahlanteil bei positiver Zahl
-            ("+42", Err(format!("invalid number \"+42\""))), // Plus-Zeichen bei Ganzzahl
-            ("+42.5", Err(format!("invalid number \"+42.5\""))), // Plus-Zeichen bei Dezimalzahl
-            ("1e3", Err(format!("invalid number \"1e3\""))), // Exponentialschreibweise
-            ("42.", Err(format!("invalid number \"42.\""))), // Dezimalzahl mit fehlendem Nachkommateil
-            ("42.5.6", Err(format!("invalid number \"42.5.6\""))), // Mehrfacher Dezimalpunkt
-            ("--42", Err(format!("invalid number \"--42\""))), // doppeltes Minusvorzeichen bei Ganzzahl
-            ("--42.5", Err(format!("invalid number \"--42.5\""))), // doppeltes Minusvorzeichen bei Dezimalzahl
-            ("-", Err(format!("invalid number \"-\""))), // Nur Minusvorzeichen ohne jede Zahl
-            ("NaN", Err(format!("invalid number \"NaN\""))), // nicht zulässig, kann durch f64 geparst werden
-            ("Infinity", Err(format!("invalid number \"Infinity\""))), // nicht zulässig, kann durch f64 geparst werden
-            ("", Err(format!("invalid number \"\""))), // Fehlender Wert nach dem Gleichheitszeichen
-            (" ", Err(format!("invalid number \"\""))), // Nur Leerzeichen nach dem Gleichheitszeichen
-            (".", Err(format!("invalid number \".\""))), // Nur Dezimalpunkt
-            ("-.", Err(format!("invalid number \"-.\""))), // Minuszeichen und Dezimalpunkt ohne Ziffern
-            ("42,5", Err(format!("invalid number \"42,5\""))), // Dezimalkomma
-            ("1_000", Err(format!("invalid number \"1_000\""))), // Zifferntrennzeichen
-            ("1 000", Err(format!("invalid number \"1 000\""))), // Leerzeichen innerhalb der Zahl
-            ("0xFF", Err(format!("invalid number \"0xFF\""))), // Hexadezimalschreibweise
-            ("42a", Err(format!("invalid number \"42a\""))), // Buchstaben innerhalb der Zahl
-            ("１２", Err(format!("invalid number \"１２\""))), // Nicht-ASCII-Ziffern
+            "-.5",      // Fehlender Ganzzahlanteil bei negativer Zahl
+            ".5",       // Fehlender Ganzzahlanteil bei positiver Zahl
+            "+42",      // Plus-Zeichen bei Ganzzahl
+            "+42.5",    // Plus-Zeichen bei Dezimalzahl
+            "1e3",      // Exponentialschreibweise
+            "42.",      // Dezimalzahl mit fehlendem Nachkommateil
+            "42.5.6",   // Mehrfacher Dezimalpunkt
+            "--42",     // doppeltes Minusvorzeichen bei Ganzzahl
+            "--42.5",   // doppeltes Minusvorzeichen bei Dezimalzahl
+            "-",        // Nur Minusvorzeichen ohne jede Zahl
+            "NaN",      // nicht zulässig, kann durch f64 geparst werden
+            "Infinity", // nicht zulässig, kann durch f64 geparst werden
+            "",         // Fehlender Wert nach dem Gleichheitszeichen
+            " ",        // Nur Leerzeichen nach dem Gleichheitszeichen
+            ".",        // Nur Dezimalpunkt
+            "-.",       // Minuszeichen und Dezimalpunkt ohne Ziffern
+            "42,5",     // Dezimalkomma
+            "1_000",    // Zifferntrennzeichen
+            "1 000",    // Leerzeichen innerhalb der Zahl
+            "0xFF",     // Hexadezimalschreibweise
+            "42a",      // Buchstaben innerhalb der Zahl
+            "１２",     // Nicht-ASCII-Ziffern
         ];
 
-        for (input, expected) in cases {
+        for input in cases {
             let line = format!("value = {input}");
-            assert_eq!(classify(&line), expected);
+            let message = format!("invalid number \"{}\"", input.trim_start());
+            let expected = LineError::Other(message);
+            assert_eq!(classify(&line), Err(expected), "Eingabe: {input:?}");
         }
     }
 
@@ -286,17 +315,20 @@ mod tests {
         let cases = [
             (
                 r#"t = "bad"quote""#,
-                "invalid string: unpaired double quote",
+                LineError::Other("invalid string: unpaired double quote".into()),
             ),
-            (r#"t = """"#, "invalid string: unpaired double quote"),
+            (
+                r#"t = """"#,
+                LineError::Other("invalid string: unpaired double quote".into()),
+            ),
             (
                 r#"BEGIN DEVICE "a"b""#,
-                "invalid record ID: unpaired double quote",
+                LineError::InvalidBegin("invalid record ID: unpaired double quote".into()),
             ),
         ];
 
-        for (input, expect) in cases {
-            assert_eq!(classify(input), Err(expect.into()), "Eingabe: {input:?}");
+        for (input, expected) in cases {
+            assert_eq!(classify(input), Err(expected), "Eingabe: {input:?}");
         }
     }
 
@@ -305,20 +337,20 @@ mod tests {
         let cases = [
             (
                 "name = \"North\twind\"",
-                "invalid string: tab in quoted string",
+                LineError::Other("invalid string: tab in quoted string".into()),
             ),
             (
                 "manufacturer = \"FERROS\tDemo\"",
-                "invalid string: tab in quoted string",
+                LineError::Other("invalid string: tab in quoted string".into()),
             ),
             (
                 "BEGIN DEVICE \"dr\t001\"",
-                "invalid record ID: tab in quoted string",
+                LineError::InvalidBegin("invalid record ID: tab in quoted string".into()),
             ),
         ];
 
-        for (input, expect) in cases {
-            assert_eq!(classify(input), Err(expect.into()), "Eingabe: {input:?}");
+        for (input, expected) in cases {
+            assert_eq!(classify(input), Err(expected), "Eingabe: {input:?}");
         }
     }
 
@@ -338,19 +370,27 @@ mod tests {
     #[test]
     fn rejects_bare_carriage_returns() {
         let cases = [
-            "name = \"North\rwind\"",
-            "BEGIN DEVICE \"dr\r001\"",
-            "; Kommentar\rmit Fehler",
-            "COMMON\r",
-            "\r",
+            (
+                "name = \"North\rwind\"",
+                LineError::Other("bare CR is not allowed".into()),
+            ),
+            (
+                "BEGIN DEVICE \"dr\r001\"",
+                LineError::InvalidBegin("bare CR is not allowed".into()),
+            ),
+            (
+                "; Kommentar\rmit Fehler",
+                LineError::Other("bare CR is not allowed".into()),
+            ),
+            (
+                "COMMON\r",
+                LineError::Other("bare CR is not allowed".into()),
+            ),
+            ("\r", LineError::Other("bare CR is not allowed".into())),
         ];
 
-        for input in cases {
-            assert_eq!(
-                classify(input),
-                Err("bare CR is not allowed".into()),
-                "Eingabe: {input:?}"
-            );
+        for (input, expected) in cases {
+            assert_eq!(classify(input), Err(expected), "Eingabe: {input:?}");
         }
     }
 }

@@ -1,9 +1,11 @@
+use crate::crab::parser::line::LineError;
 use crate::crab::parser_error::ParserError;
 use crate::crab::reader::CrabFile;
 use crate::crab::syntax::Record;
 
 mod fsm;
 mod line;
+mod line_error;
 
 #[derive(Debug, Default)]
 pub struct ParseResult {
@@ -28,10 +30,10 @@ pub fn parse(file: &CrabFile) -> ParseResult {
     let mut errors = Vec::new();
 
     // Closure zur Erstellung der ParserError
-    let parser_error = |line, message| ParserError {
+    let parser_error = |line, error: LineError| ParserError {
         path: file.path.clone(),
         line,
-        message,
+        message: error.to_string(),
     };
 
     for (index, line) in file.lines.iter().enumerate() {
@@ -100,6 +102,30 @@ END DEVICE
 
 END EXPORT
 "#;
+
+    #[test]
+    fn invalid_id_reports_one_reason_and_keeps_next_device() {
+        for (id, reason) in [
+            ("dr\t001", "tab in quoted string"),
+            ("dr\r001", "bare CR"),
+            ("dr\"001", "unpaired double quote"),
+        ] {
+            let input = GOOD.replace("dr-001", id);
+            let result = parse(&crab_file(&input));
+
+            // Das zweite Gerät muss erhalten bleiben.
+            assert_eq!(ids(&result), ["rv-001"]);
+
+            // Keine Folgefehler.
+            assert_eq!(result.errors.len(), 1);
+
+            // Korrekte Fehlerposition.
+            assert_eq!(result.errors[0].line, 3);
+
+            // Verständlicher Fehlergrund.
+            assert!(result.errors[0].message.contains(reason));
+        }
+    }
 
     #[test]
     fn builds_records_with_lines_and_typed_values() {

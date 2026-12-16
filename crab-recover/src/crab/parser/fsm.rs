@@ -6,7 +6,10 @@ use std::mem;
 use std::path::PathBuf;
 
 use super::line::{Line, classify};
-use crate::crab::syntax::{Field, Record, Section};
+use crate::crab::{
+    parser::line::LineError,
+    syntax::{Field, Record, Section},
+};
 
 #[derive(Debug)]
 enum State {
@@ -26,7 +29,7 @@ enum State {
 
 // Ein Schritt liefert den Folgezustand und das Ergebnis für die aktuelle Zeile.
 // So kann ein neues BEGIN zugleich einen Fehler melden und den nächsten Datensatz öffnen.
-type Step = (State, Result<(), String>);
+type Step = (State, Result<(), LineError>);
 
 #[derive(Debug)]
 pub struct StateMachine {
@@ -56,9 +59,11 @@ impl StateMachine {
         &mut self,
         line_no: usize,
         raw: Result<&str, &std::io::Error>,
-    ) -> Result<(), String> {
+    ) -> Result<(), LineError> {
         // Der aktuelle Zustand bestimmt, wie wir auf Lese- und Syntaxfehler reagieren.
-        let line = raw.map_err(|error| error.to_string()).and_then(classify);
+        let line = raw
+            .map_err(|error| LineError::Other(error.to_string()))
+            .and_then(classify);
         // Leerzeilen und Kommentare ändern in keinem Zustand den weiteren Ablauf.
         if matches!(line, Ok(Line::Blank | Line::Comment)) {
             return Ok(());
@@ -71,7 +76,10 @@ impl StateMachine {
                 // Erst eine gültige Kopfzeile gibt die Verarbeitung von Datensätzen frei. (CRAB 1)
                 // Auf den Header folgt entsprechend ein Geräteblock/File
                 Ok(Line::Header) => (State::File, Ok(())),
-                _ => (State::RejectedFile, Err("CRAB file is invalid".into())),
+                _ => (
+                    State::RejectedFile,
+                    Err(LineError::InvalidHeader("CRAB file is invalid".into())),
+                ),
             },
             State::File => match line {
                 // Wenn wir eine BEGIN-Zeile haben, muss die den Typen und die ID in Anführungszeichen beinhalten.
@@ -82,9 +90,15 @@ impl StateMachine {
                 // In allen anderen Fällen haben wir etwas vorgefunden, das nicht der CRAB-Struktur entspricht.
                 Ok(_) => (
                     State::File,
-                    Err("unexpected content outside a record".into()),
+                    Err(LineError::UnexpectedContent(
+                        "unexpected content outside a record".into(),
+                    )),
                 ),
-                Err(message) => (State::File, Err(message)),
+                // Eine fehlerhafte BEGIN-Zeile verwirft den gesamten Datensatz.
+                Err(error) if matches!(error, LineError::InvalidBegin(_)) => {
+                    (State::Skipping, Err(error))
+                }
+                Err(error) => (State::File, Err(error)),
             },
             // Wenn wir im Status InRecord sind, wird der Aufbau des Geräteeintrags geprüft.
             State::InRecord(record) => self.in_record(record, line_no, line),
@@ -97,7 +111,12 @@ impl StateMachine {
                 Ok(Line::EndExport) => (State::End, Ok(())),
                 _ => (State::Skipping, Ok(())),
             },
-            State::End => (State::End, Err("content after END EXPORT".into())),
+            State::End => (
+                State::End,
+                Err(LineError::UnexpectedContent(
+                    "content after END EXPORT".into(),
+                )),
+            ),
             // Einmal abgewiesene Dateien, bleiben für jede weitere Zeile abgewiesen.
             State::RejectedFile => (State::RejectedFile, Ok(())),
         };
@@ -108,21 +127,22 @@ impl StateMachine {
 
     /// Prüft am Dateiende, welche Abschlusszeilen fehlen. Bereits abgeschlossene
     /// Datensätze bleiben auch bei einer abgeschnittenen Datei erhalten.
-    pub fn finish(&mut self) -> Vec<String> {
-        let err_msg = "missing END EXPORT";
+    pub fn finish(&mut self) -> Vec<LineError> {
+        let err_msg = LineError::Other("missing END EXPORT".into());
         match mem::replace(&mut self.current, State::End) {
             // Wenn wir Skipping-State sind, bedeutet das, dass wir nach dem Ende des letzten Geräteblocks
             // oder nach HEADER kein END EXPORT gefunden haben. Wir befinden uns also entweder zwischen zwei
             // Geräteblöcken oder nach dem letzten Geräteblock oder direkt nach dem Header.
-            State::File | State::Skipping => vec![err_msg.to_string()],
+            State::File | State::Skipping => vec![err_msg],
             // Hier sind wir noch mitten in einem Geräteblock und die Datei endet.
             State::InRecord(record) => {
                 // Hier fehlen also sowohl das passende END für den Datensatz als auch END EXPORT.
-                let (_, outcome) = reject(&record, "record is not closed");
-                vec![outcome.unwrap_err(), err_msg.to_string()]
+                let (_, outcome) =
+                    reject(&record, &LineError::Other("record is not closed".into()));
+                vec![outcome.unwrap_err(), err_msg]
             }
             // Die Datei enthielt überhaupt keinen Header.
-            State::Init => vec!["missing CRAB 1 header".into()],
+            State::Init => vec![LineError::InvalidHeader("missing CRAB 1 header".into())],
             // Die Datei wurde bereits abgelehnt oder regulär beendet.
             State::RejectedFile | State::End => vec![],
         }
@@ -145,7 +165,7 @@ impl StateMachine {
         &mut self,
         mut record: Record,
         line_no: usize,
-        line: Result<Line, String>,
+        line: Result<Line, LineError>,
     ) -> Step {
         // Schon eine unlesbare oder fehlerhafte Zeile verwirft den gesamten Datensatz.
         let line = match line {
@@ -165,7 +185,10 @@ impl StateMachine {
             Line::Field { name, value } => {
                 // Ein Feld gehört immer zum zuletzt begonnenen Abschnitt und darf nicht ausserhalb existieren.
                 let Some(section) = record.sections.last_mut() else {
-                    return reject(&record, &format!("field {name} is outside a section"));
+                    return reject(
+                        &record,
+                        &LineError::UnexpectedContent(format!("field {name} is outside a section")),
+                    );
                 };
                 section.fields.push(Field {
                     name,
@@ -183,22 +206,29 @@ impl StateMachine {
             Line::End { kind } => {
                 // Da der obige Arm zuerst träfe, landen hier die Fälle, in denen kind nicht übereinstimmt.
                 let message = format!("expected END {}, found END {kind}", record.kind);
-                return reject(&record, &message);
+                return reject(&record, &LineError::UnexpectedContent(message));
             }
             Line::Begin { kind, id } => {
                 // Hier wird der offene Datensatz verworfen, da BEGIN immer einen neuen Eintrag markiert.
                 // Der noch offene Datensatz wird verworfen.
-                let (_, outcome) = reject(&record, "record is not closed");
+                let (_, outcome) =
+                    reject(&record, &LineError::Other("record is not closed".into()));
                 return (self.start(line_no, kind, id), outcome);
             }
             Line::EndExport => {
                 // END EXPORT beendet die Datei, auch wenn der letzte Datensatz noch offen ist.
                 // Der noch offene Datensatz wird verworfen.
-                let (_, outcome) = reject(&record, "record is not closed");
+                let (_, outcome) =
+                    reject(&record, &LineError::Other("record is not closed".into()));
                 return (State::End, outcome);
             }
             // Sollte mittendrin wieder ein Header auftauchen, wird der Datensatz auch verworfen.
-            Line::Header => return reject(&record, "unexpected CRAB header"),
+            Line::Header => {
+                return reject(
+                    &record,
+                    &LineError::InvalidHeader("unexpected CRAB header".into()),
+                );
+            }
         }
         (State::InRecord(record), Ok(()))
     }
@@ -207,9 +237,12 @@ impl StateMachine {
 // Bei einer Ablehnung eines Eintrags wird in den Zustand Skipping gewechselt und der zugehörige
 // Fehler erstellt, wobei Skipping nicht immer weiterverwendet wird,
 // bspw. wenn wegen eines neuen BEGIN eine Ablehnung erfolgt und ein neuer Block begonnen wird.
-fn reject(record: &Record, message: &str) -> Step {
+fn reject(record: &Record, message: &LineError) -> Step {
     (
         State::Skipping,
-        Err(format!("rejected record {:?}: {message}", record.id)),
+        Err(LineError::Other(format!(
+            "rejected record {:?}: {message}",
+            record.id
+        ))),
     )
 }
